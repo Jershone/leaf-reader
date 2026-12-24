@@ -9,10 +9,173 @@ import android.os.Bundle;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+  private LeafNative leaf;
+
   @Override
   public void onCreate(Bundle savedInstanceState) {
     super.onCreate(savedInstanceState);
-    getBridge().getWebView().addJavascriptInterface(new LeafNative(this, getBridge().getWebView()), "LeafNative");
+    leaf = new LeafNative(this, getBridge().getWebView());
+    getBridge().getWebView().addJavascriptInterface(leaf, "LeafNative");
+  }
+
+  @Override
+  public void onBackPressed() {
+    if (leaf != null && leaf.browserBack()) { return; }
+    super.onBackPressed();
+  }
+}
+`);
+
+fs.writeFileSync(`${javaDir}/LeafBrowser.java`, `package com.leaf.reader;
+
+import android.app.Activity;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.ValueCallback;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+/* A library website (login and reader) shown inside Leaf, restyled with Leaf's colours. Nothing is copied out of it. */
+public class LeafBrowser {
+  private final Activity activity;
+  private final LeafNative host;
+  private FrameLayout root;
+  private WebView view;
+  private String css = "";
+  private String lang = "nl";
+
+  LeafBrowser(Activity activity, LeafNative host) {
+    this.activity = activity;
+    this.host = host;
+  }
+
+  private int dp(int v) {
+    return (int) (v * activity.getResources().getDisplayMetrics().density + 0.5f);
+  }
+
+  private Button pill(String label, View.OnClickListener l) {
+    Button b = new Button(activity);
+    b.setText(label);
+    b.setAllCaps(false);
+    b.setTextColor(Color.parseColor("#F1E6CC"));
+    b.setTextSize(13);
+    GradientDrawable g = new GradientDrawable();
+    g.setColor(Color.parseColor("#3A2C20"));
+    g.setCornerRadius(dp(18));
+    g.setStroke(dp(1), Color.parseColor("#55F1E6CC"));
+    b.setBackground(g);
+    b.setPadding(dp(12), 0, dp(12), 0);
+    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(38));
+    lp.setMargins(dp(4), 0, dp(4), 0);
+    b.setLayoutParams(lp);
+    b.setOnClickListener(l);
+    return b;
+  }
+
+  private void inject() {
+    if (view == null) { return; }
+    String js = "(function(){try{var s=document.getElementById('leaf-style');if(!s){s=document.createElement('style');s.id='leaf-style';(document.head||document.documentElement).appendChild(s);}s.textContent=" + JSONObject.quote(css) + ";}catch(e){}})()";
+    view.evaluateJavascript(js, null);
+  }
+
+  void open(final String url, final String cssText, final String language) {
+    activity.runOnUiThread(new Runnable() {
+      public void run() {
+        shut();
+        css = cssText == null ? "" : cssText;
+        lang = language == null ? "nl" : language;
+        root = new FrameLayout(activity);
+        root.setBackgroundColor(Color.parseColor("#1A130F"));
+        root.setFitsSystemWindows(true);
+        root.setClickable(true);
+
+        view = new WebView(activity);
+        WebSettings s = view.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setLoadWithOverviewMode(true);
+        s.setUseWideViewPort(true);
+        CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookie(view, true);
+        view.setBackgroundColor(Color.parseColor("#1A130F"));
+        view.setWebViewClient(new WebViewClient() {
+          @Override public void onPageStarted(WebView v, String u, android.graphics.Bitmap f) { inject(); }
+          @Override public void onPageCommitVisible(WebView v, String u) { inject(); }
+          @Override public void onPageFinished(WebView v, String u) { inject(); }
+        });
+        FrameLayout.LayoutParams wl = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        wl.topMargin = dp(56);
+        root.addView(view, wl);
+
+        LinearLayout bar = new LinearLayout(activity);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER);
+        bar.setBackgroundColor(Color.parseColor("#261C15"));
+        bar.addView(pill("Back", new View.OnClickListener() {
+          public void onClick(View v) { if (view != null && view.canGoBack()) { view.goBack(); } }
+        }));
+        bar.addView(pill("Read aloud", new View.OnClickListener() {
+          public void onClick(View v) { read(); }
+        }));
+        bar.addView(pill("Stop", new View.OnClickListener() {
+          public void onClick(View v) { host.stopSpeak(); }
+        }));
+        bar.addView(pill("Close", new View.OnClickListener() {
+          public void onClick(View v) { shut(); }
+        }));
+        root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
+
+        activity.addContentView(root, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        view.loadUrl(url);
+      }
+    });
+  }
+
+  /* Reads the selected text, or the text of the page you are looking at, with the phone's voice. Nothing is saved. */
+  private void read() {
+    if (view == null) { return; }
+    String grab = "(function(){var t='';try{t=String(window.getSelection?window.getSelection():'');}catch(e){}if(!t.trim()){t=document.body?document.body.innerText:'';}return t;})()";
+    view.evaluateJavascript(grab, new ValueCallback<String>() {
+      public void onReceiveValue(String v) {
+        String text = "";
+        try {
+          Object o = new JSONTokener(v).nextValue();
+          if (o instanceof String) { text = (String) o; }
+        } catch (Exception e) { /* nothing to read */ }
+        text = text.trim();
+        if (text.length() > 3900) { text = text.substring(0, 3900); }
+        if (text.length() < 3) { return; }
+        host.speak("lib", text, lang);
+      }
+    });
+  }
+
+  void shut() {
+    if (root == null) { return; }
+    try { host.stopSpeak(); } catch (Exception e) { /* ignore */ }
+    try { CookieManager.getInstance().flush(); } catch (Exception e) { /* ignore */ }
+    ViewGroup p = (ViewGroup) root.getParent();
+    if (p != null) { p.removeView(root); }
+    if (view != null) { view.destroy(); }
+    root = null;
+    view = null;
+  }
+
+  boolean back() {
+    if (root == null) { return false; }
+    if (view != null && view.canGoBack()) { view.goBack(); } else { shut(); }
+    return true;
   }
 }
 `);
@@ -44,6 +207,7 @@ import org.json.JSONObject;
 public class LeafNative {
   private final Activity activity;
   private final WebView web;
+  private final LeafBrowser browser;
   private NfcAdapter adapter;
   private TextToSpeech tts;
   private boolean ttsReady = false;
@@ -55,6 +219,7 @@ public class LeafNative {
   LeafNative(Activity activity, WebView web) {
     this.activity = activity;
     this.web = web;
+    this.browser = new LeafBrowser(activity, this);
     initTts(null);
   }
 
@@ -62,6 +227,23 @@ public class LeafNative {
     web.post(new Runnable() {
       public void run() { web.evaluateJavascript(code, null); }
     });
+  }
+
+  /* ---------- Library browser (login page and reader inside Leaf) ---------- */
+  @JavascriptInterface
+  public void openBrowser(String url, String css, String lang) {
+    browser.open(url, css, lang);
+  }
+
+  @JavascriptInterface
+  public void closeBrowser() {
+    activity.runOnUiThread(new Runnable() {
+      public void run() { browser.shut(); }
+    });
+  }
+
+  boolean browserBack() {
+    return browser.back();
   }
 
   /* ---------- NFC ---------- */

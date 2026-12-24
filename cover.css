@@ -61,3 +61,24 @@ body.scene-on .page{background:rgba(22,15,10,.58);-webkit-backdrop-filter:blur(1
 
 /* hidden player for the original YouTube audio */
 .yt-host{position:fixed;top:0;left:0;width:200px;height:200px;opacity:.01;pointer-events:none;z-index:-2;overflow:hidden}
+
+/* libraries: onboarding, subscriptions, free book search */
+.hero .pill{margin-top:12px}
+.lcard{display:flex;flex-direction:column;gap:10px;padding:16px 14px;border-radius:24px;margin:0 0 14px}
+.lcard .lh{letter-spacing:.2em;text-transform:uppercase;font-size:.68rem;color:var(--vine)}
+.lcard .aihint{margin:0;font-size:.72rem;color:var(--sand-dim)}
+.lrow{display:flex;align-items:center;gap:8px;padding:8px 2px;border-bottom:1px solid var(--line)}
+.lrow:last-child{border-bottom:0}
+.lrow .ltx{flex:1;min-width:0;display:flex;flex-direction:column}
+.lrow .ltx b{font-weight:600}
+.lrow .ltx small{color:var(--sand-dim);font-size:.74rem}
+.lrow .chip{flex:none;padding:0 12px;letter-spacing:.04em}
+.lurl{width:100%;box-sizing:border-box;height:42px;padding:0 14px;border-radius:14px;border:1px solid var(--line);background:rgba(255,255,255,.05);color:var(--sand);font-size:.9rem}
+#lib-results{display:flex;flex-direction:column;gap:6px}
+.hit{display:flex;align-items:center;gap:12px;width:100%;text-align:left;padding:8px;border-radius:14px;border:1px solid transparent;color:var(--sand)}
+.hit:active{background:var(--vine-soft)}
+.hit .hc{flex:none;width:44px;aspect-ratio:2/3;border-radius:4px;object-fit:cover;background:var(--vine-soft)}
+.hit .ht{flex:1;min-width:0;display:flex;flex-direction:column}
+.hit .ht b{font-weight:600;overflow-wrap:anywhere}
+.hit .ht small{color:var(--sand-dim);font-size:.74rem}
+#lib-done{align-self:center;margin:6px 0 24px}

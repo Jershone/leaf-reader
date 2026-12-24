@@ -26,6 +26,7 @@
     <header class="hero">
       <p class="eyebrow" id="h-date">Your library</p>
       <h1 id="h-greet">Good to see you.</h1>
+      <button class="pill" id="home-lib">Libraries</button>
     </header>
     <button class="resume glass" id="resume" hidden>
       <span class="rcv cv" id="resume-cv"></span>
@@ -38,6 +39,36 @@
       <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
     </button>
     <div class="shelf" id="shelf"></div>
+  </section>
+
+  <section class="view" id="v-lib">
+    <header class="hero">
+      <p class="eyebrow" id="lib-eyebrow">Libraries</p>
+      <h1 id="lib-title">Your libraries</h1>
+    </header>
+    <div class="lcard glass">
+      <span class="lh">Subscriptions you already have</span>
+      <div id="lib-services"></div>
+      <input class="lurl" id="lib-url" placeholder="Other library web address" autocomplete="off" inputmode="url">
+      <p class="aihint">You log in on the library's own page. Leaf only changes how it looks, and can read the open page aloud.</p>
+    </div>
+    <div class="lcard glass">
+      <span class="lh">Free books</span>
+      <div class="chips" id="lib-lang">
+        <button type="button" class="chip" data-flang="nl">NL</button>
+        <button type="button" class="chip" data-flang="en">EN</button>
+        <button type="button" class="chip" data-flang="de">DE</button>
+        <button type="button" class="chip" data-flang="fr">FR</button>
+        <button type="button" class="chip" data-flang="es">ES</button>
+      </div>
+      <form class="manual glass" id="lib-search">
+        <input id="lib-q" placeholder="Search free books" autocomplete="off" enterkeyhint="search">
+        <button type="submit" aria-label="Search"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M16 16l4 4"/></svg></button>
+      </form>
+      <p class="status" id="lib-status"></p>
+      <div id="lib-results"></div>
+    </div>
+    <button class="pill" id="lib-done">Done</button>
   </section>
 
   <section class="view center" id="v-start">

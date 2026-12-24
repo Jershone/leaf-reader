@@ -65,16 +65,33 @@ function structure(text) {
   return chapters.filter(c => c.paras.length && wc(c.paras.join(' ')) >= 15);
 }
 
+function toHit(b) {
+  const key = Object.keys(b.formats || {}).find(k => k.startsWith('text/plain'));
+  return {
+    id: b.id,
+    title: b.title || '',
+    authors: (b.authors || []).map(a => a.name).join(' '),
+    url: key ? b.formats[key] : '',
+    cover: (b.formats && b.formats['image/jpeg']) || ''
+  };
+}
+
+/* free books you can search by hand */
+export async function searchGutenberg(query, lang) {
+  const j = JSON.parse(await get(`https://gutendex.com/books?search=${encodeURIComponent(query)}&languages=${encodeURIComponent(lang)}`));
+  return (j.results || []).filter(b => b.copyright === false).map(toHit).filter(h => h.url).slice(0, 20);
+}
+
+export async function loadGutenberg(hit) {
+  const chapters = structure(await get(hit.url));
+  const words = chapters.reduce((n, c) => n + c.paras.reduce((m, p) => m + wc(p), 0), 0);
+  return words < 500 ? null : { chapters, words };
+}
+
+/* automatic check used while adding a book */
 export async function findGutenberg(title, lang, author, log = () => {}) {
   try {
-    const j = JSON.parse(await get(`https://gutendex.com/books?search=${encodeURIComponent(title)}&languages=${encodeURIComponent(lang)}`));
-    const hits = (j.results || [])
-      .filter(b => b.copyright === false)
-      .map(b => {
-        const key = Object.keys(b.formats || {}).find(k => k.startsWith('text/plain'));
-        return { id: b.id, title: b.title || '', authors: (b.authors || []).map(a => a.name).join(' '), url: key ? b.formats[key] : '' };
-      })
-      .filter(b => b.url);
+    const hits = await searchGutenberg(title, lang);
     log(`Project Gutenberg: ${hits.length} public-domain matches`);
     let best = null;
     for (const h of hits) {
@@ -85,11 +102,10 @@ export async function findGutenberg(title, lang, author, log = () => {}) {
     }
     if (!best) { log('Project Gutenberg: no match'); return null; }
     log(`Project Gutenberg: "${best.title}" (#${best.id})`);
-    const chapters = structure(await get(best.url));
-    const words = chapters.reduce((n, c) => n + c.paras.reduce((m, p) => m + wc(p), 0), 0);
-    if (words < 1500) { log(`Project Gutenberg: only ${words} words, skipping`); return null; }
-    log(`Project Gutenberg: ${chapters.length} chapters, ${words} words`);
-    return { chapters, words, title: best.title, author: best.authors };
+    const r = await loadGutenberg(best);
+    if (!r || r.words < 1500) { log('Project Gutenberg: too little text, skipping'); return null; }
+    log(`Project Gutenberg: ${r.chapters.length} chapters, ${r.words} words`);
+    return { chapters: r.chapters, words: r.words, title: best.title, author: best.authors };
   } catch (e) {
     log(`Project Gutenberg failed: ${e.message}`);
     return null;
