@@ -12,6 +12,8 @@ const TTS = window.TTS || { active: false, stop() {}, speak(t, l, ui) { ui.error
 let stopNfc = null;
 let draft = { id: '', lang: 'nl', cover: '' };
 let book = null, pages = [], idx = 0, busy = false, sx = null;
+let polishId = null, polishText = { id: '', text: '' };
+const polishFailed = new Set();
 const page = $('#page'), textEl = $('#r-text');
 
 const EMPTY_HTML = `
@@ -256,7 +258,8 @@ $('#chips').onclick = e => {
 function saveAndOpen(title, data, delay = 900) {
   DB.put({
     id: draft.id, title, lang: draft.lang, cover: data.cover || draft.cover || '',
-    author: data.author || '', chapters: data.chapters, videoId: data.videoId || '', report: data.report || null
+    author: data.author || '', chapters: data.chapters, videoId: data.videoId || '',
+    report: data.report || null, sparse: !!data.sparse, polished: false
   });
   buzz(25);
   setTimeout(() => go('read', draft.id), delay);
@@ -301,6 +304,47 @@ $('#paste-form').onsubmit = e => {
   const paras = text.split(/\n{2,}/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
   saveAndOpen($('#f-title').value.trim(), { chapters: [{ title: '', paras }], cover: draft.cover });
 };
+
+/* ---------- background text polish (on-device formatting model) ---------- */
+function showNote(id, text) {
+  polishText = { id, text };
+  if (book && book.id === id) $('#r-note').textContent = text;
+}
+function saveChapters(id, chapters, polished) {
+  const f = DB.get(id);
+  if (!f) return;
+  f.chapters = chapters;
+  if (polished) f.polished = true;
+  DB.put(f);
+}
+async function maybePolish() {
+  if (!book || !book.sparse || book.polished || polishId || polishFailed.has(book.id)) return;
+  const id = book.id;
+  polishId = id;
+  try {
+    const { polishBook } = await import('./polish.js');
+    const copy = JSON.parse(JSON.stringify(DB.get(id)));
+    await polishBook(
+      copy,
+      (done, total, msg) => showNote(id, msg || `Polishing text ${Math.round((done / total) * 100)}%`),
+      chs => saveChapters(id, chs, false)
+    );
+    saveChapters(id, copy.chapters, true);
+    if (book && book.id === id && idx === 0 && !TTS.active) {
+      book = DB.get(id);
+      pages = buildPages(book);
+      draw();
+      showNote(id, 'Text polished.');
+    } else {
+      showNote(id, 'Text polished. Reopen the book to see it.');
+    }
+    setTimeout(() => { if (polishText.id === id) showNote(id, ''); }, 6000);
+  } catch (err) {
+    polishFailed.add(id);
+    showNote(id, `Polish unavailable: ${err?.message || err}`);
+  }
+  polishId = null;
+}
 
 /* ---------- reader: front page, chapters, pages ---------- */
 const wc = s => s.split(/\s+/).filter(Boolean).length;
@@ -368,6 +412,8 @@ function openBook(id) {
   const pr = PROG.get(id);
   idx = pr ? Math.max(0, Math.min(pr.idx, pages.length - 1)) : 0;
   draw();
+  $('#r-note').textContent = polishText.id === id ? polishText.text : '';
+  maybePolish();
 }
 function counter() {
   const p = pages[idx];
@@ -376,7 +422,6 @@ function counter() {
 
 function aiControls() {
   const wrap = document.createElement('div');
-  wrap.className = 'front-ai';
   wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px';
   if (book.ai) {
     const a = document.createElement('em');
@@ -396,8 +441,10 @@ function aiControls() {
     hint.textContent = 'Starting\u2026';
     try {
       const { aiVerdict } = await import('./ai.js');
-      book.ai = await aiVerdict(book, msg => { hint.textContent = msg; });
-      DB.put(book);
+      const verdict = await aiVerdict(book, msg => { hint.textContent = msg; });
+      const fresh = DB.get(book.id);
+      if (fresh) { fresh.ai = verdict; DB.put(fresh); }
+      book.ai = verdict;
       if (pages[idx] && pages[idx].type === 'front') draw();
     } catch (err) {
       hint.textContent = `AI check failed: ${err?.message || err}`;

@@ -64,7 +64,7 @@ function descChapters(desc) {
 const NUM = '(?:\\d{1,3}|een|\u00e9\u00e9n|twee|drie|vier|vijf|zes|zeven|acht|negen|tien|elf|twaalf|dertien|veertien|vijftien|zestien|zeventien|achttien|negentien|twintig|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|eins|zwei|drei|f\u00fcnf|sechs|sieben|neun|zehn|zw\u00f6lf|un|une|deux|trois|quatre|cinq|sept|huit|neuf|dix|uno|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez)';
 const CHAP_RE = new RegExp(`^(?:(?:hoofdstuk|chapter|kapitel|chapitre|cap[i\u00ed]tulo|deel|part|teil|partie|parte|boek|book)\\s+${NUM}\\b|prologue|proloog|prolog|epiloog|epilogue|epilog|voorwoord|nawoord|pr[o\u00f3]logo)`, 'i');
 
-/* ---------- cues to a structured book ---------- */
+/* ---------- cues to a structured book (paragraph shapes; the formatting model adds the punctuation later) ---------- */
 function structure(cues, descCh) {
   const joined = cues.map(c => c.text).join(' ');
   const sparse = (joined.match(/[.!?]/g) || []).length < wc(joined) / 50;
@@ -118,7 +118,7 @@ function structure(cues, descCh) {
     if (gap >= 2.4 || (paraWords >= 90 && !sentence.length)) endPara();
   }
   endPara();
-  return chapters.filter(c => c.paras.length);
+  return { chapters: chapters.filter(c => c.paras.length), sparse };
 }
 
 /* ---------- YouTube ---------- */
@@ -185,10 +185,10 @@ async function evaluate(v, lang) {
   const cues = cleanCues(parseCues(await http('GET', track.baseUrl)));
   const words = cues.reduce((n, c) => n + wc(c.text), 0);
   if (words < 200) return null;
-  const chapters = structure(cues, descChapters(info.desc));
+  const { chapters, sparse } = structure(cues, descChapters(info.desc));
   if (!chapters.length) return null;
   return {
-    id: v.id, title: v.title, channel: v.channel, seconds: v.seconds, chapters, words,
+    id: v.id, title: v.title, channel: v.channel, seconds: v.seconds, chapters, words, sparse,
     sample: SAMPLE_RE.test(`${v.title} ${info.desc.slice(0, 400)}`), part: partNo(v.title)
   };
 }
@@ -249,6 +249,7 @@ async function findText(title, lang, expected) {
   const sample = chosen.every(c => c.sample);
   return {
     chapters,
+    sparse: chosen.some(c => c.sparse),
     videoId: chosen[0].id,
     videoTitle: chosen.length > 1 ? `${chosen.length} parts` : best.title,
     report: makeReport(words, expected, seconds, sample, chosen.length)

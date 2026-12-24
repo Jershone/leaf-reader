@@ -27,3 +27,6 @@
 .front .aibtn{margin-top:6px;height:38px;padding:0 18px;border-radius:999px;border:1px solid var(--line);color:var(--sand);font-size:.85rem}
 .front .aibtn:disabled{opacity:.5}
 .front .aihint{font-size:.72rem;color:var(--sand-dim)}
+
+/* background text polish note in the reader header */
+.note{margin:2px 0 0;font-size:.72rem;letter-spacing:.04em;color:var(--vine);min-height:1em;text-align:center}
