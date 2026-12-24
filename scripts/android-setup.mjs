@@ -34,7 +34,9 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashSet;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import org.json.JSONObject;
@@ -48,28 +50,12 @@ public class LeafNative {
   private String pendingId = null;
   private String pendingText = null;
   private String pendingLang = null;
+  private final Set<String> tried = new HashSet<String>();
 
   LeafNative(Activity activity, WebView web) {
     this.activity = activity;
     this.web = web;
-    tts = new TextToSpeech(activity.getApplicationContext(), new TextToSpeech.OnInitListener() {
-      public void onInit(int status) {
-        ttsReady = (status == TextToSpeech.SUCCESS);
-        if (ttsReady) {
-          tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-            public void onStart(String id) { js("window.__leafTtsStart(" + JSONObject.quote(id) + ")"); }
-            public void onDone(String id) { js("window.__leafTtsDone(" + JSONObject.quote(id) + ")"); }
-            public void onError(String id) { js("window.__leafTtsErr(" + JSONObject.quote(id) + ",'Voice engine error')"); }
-          });
-        }
-        if (pendingId != null) {
-          String i = pendingId, t = pendingText, l = pendingLang;
-          pendingId = null; pendingText = null; pendingLang = null;
-          if (ttsReady) { doSpeak(i, t, l); }
-          else { js("window.__leafTtsErr(" + JSONObject.quote(i) + ",'NO_VOICE')"); }
-        }
-      }
-    });
+    initTts(null);
   }
 
   private void js(final String code) {
@@ -114,7 +100,59 @@ public class LeafNative {
     });
   }
 
-  /* ---------- Voice (Android text to speech, uses the best installed voice) ---------- */
+  /* ---------- Voice: Android text to speech, tries every installed speech engine ---------- */
+  private void initTts(final String engine) {
+    ttsReady = false;
+    TextToSpeech.OnInitListener listener = new TextToSpeech.OnInitListener() {
+      public void onInit(int status) {
+        if (status == TextToSpeech.SUCCESS) {
+          ttsReady = true;
+          try {
+            String name = engine != null ? engine : tts.getDefaultEngine();
+            if (name != null) { tried.add(name); }
+          } catch (Exception e) { /* ignore */ }
+          tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            public void onStart(String id) { js("window.__leafTtsStart(" + JSONObject.quote(id) + ")"); }
+            public void onDone(String id) { js("window.__leafTtsDone(" + JSONObject.quote(id) + ")"); }
+            public void onError(String id) { js("window.__leafTtsErr(" + JSONObject.quote(id) + ",'Voice engine error')"); }
+          });
+          if (pendingId != null) {
+            String i = pendingId, t = pendingText, l = pendingLang;
+            pendingId = null; pendingText = null; pendingLang = null;
+            doSpeak(i, t, l);
+          }
+        } else {
+          if (engine != null) { tried.add(engine); }
+          if (pendingId != null) {
+            if (!nextEngine()) {
+              String i = pendingId;
+              pendingId = null; pendingText = null; pendingLang = null;
+              js("window.__leafTtsErr(" + JSONObject.quote(i) + "," + JSONObject.quote("NOLANG:no working speech engine on this phone") + ")");
+            }
+          }
+        }
+      }
+    };
+    tts = (engine == null)
+        ? new TextToSpeech(activity.getApplicationContext(), listener)
+        : new TextToSpeech(activity.getApplicationContext(), listener, engine);
+  }
+
+  private boolean nextEngine() {
+    try {
+      List<TextToSpeech.EngineInfo> list = tts.getEngines();
+      for (TextToSpeech.EngineInfo e : list) {
+        if (!tried.contains(e.name)) {
+          tried.add(e.name);
+          tts.shutdown();
+          initTts(e.name);
+          return true;
+        }
+      }
+    } catch (Exception ex) { /* no more engines */ }
+    return false;
+  }
+
   @JavascriptInterface
   public void speak(final String id, final String text, final String lang) {
     activity.runOnUiThread(new Runnable() {
@@ -129,7 +167,13 @@ public class LeafNative {
     try {
       Locale loc = Locale.forLanguageTag(lang);
       int r = tts.isLanguageAvailable(loc);
-      if (r < TextToSpeech.LANG_AVAILABLE) { js("window.__leafTtsErr(" + JSONObject.quote(id) + ",'NO_VOICE')"); return; }
+      if (r < TextToSpeech.LANG_AVAILABLE) {
+        pendingId = id; pendingText = text; pendingLang = lang;
+        if (nextEngine()) { return; }
+        pendingId = null; pendingText = null; pendingLang = null;
+        js("window.__leafTtsErr(" + JSONObject.quote(id) + "," + JSONObject.quote("NOLANG:" + lang + " voice data is missing (engines tried: " + tried + ")") + ")");
+        return;
+      }
       tts.setLanguage(loc);
       try {
         Set<Voice> voices = tts.getVoices();
