@@ -1,9 +1,10 @@
-/* Finds the book text (YouTube captions, no API key), checks that it is the whole book (and keeps looking when
-   it only finds a sample), turns it into a structured ebook and looks up the cover and author.
-   Every paragraph keeps its start time in the video, so the original audio can follow the text.
-   Everything it tries is written to a log that the app shows when something fails.
+/* Finds the book text: first the free public-domain libraries, then YouTube captions (no API key). Checks that it is
+   the whole book (and keeps looking when it only finds a sample), turns it into a structured ebook and looks up
+   the cover and author. Every YouTube paragraph keeps its start time in the video, so the original audio can follow
+   the text. Everything it tries is written to a log that the app shows when something fails.
    Requests go out natively from the phone, so there is no CORS limit. */
 import { hasNative, nativeHttp } from './native.js';
+import { findGutenberg } from './gutenberg.js';
 
 const BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
@@ -410,6 +411,25 @@ export async function findBook(title, lang, onStatus) {
   const meta = await findMeta(title);
   const expected = meta.pages ? meta.pages * 250 : 0;
   note(`book info: ${meta.author || 'author unknown'}, ${meta.pages ? `${meta.pages} pages (about ${expected} words)` : 'length unknown'}`);
+
+  /* 1. free public-domain libraries: clean text with real punctuation and chapters */
+  onStatus?.('Checking the free book libraries\u2026');
+  const free = await findGutenberg(title, lang, meta.author, note);
+  if (free) {
+    return {
+      cover: meta.cover,
+      author: meta.author || free.author,
+      chapters: free.chapters,
+      sparse: false,
+      videoId: '',
+      videoTitle: 'Project Gutenberg (free, public domain)',
+      report: { verdict: 'complete', words: free.words, expected: expected || 0, parts: 1, coverage: null, minutes: 0, captionGap: false },
+      log: LOG.slice()
+    };
+  }
+
+  /* 2. YouTube captions */
+  onStatus?.('Searching YouTube\u2026');
   const text = await findText(title, lang, expected, meta.author, onStatus);
   const cover = meta.cover || (text ? `https://i.ytimg.com/vi/${text.videoId}/hqdefault.jpg` : '');
   return { cover, author: meta.author, ...(text || {}), log: LOG.slice() };
