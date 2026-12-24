@@ -1,6 +1,7 @@
 import { findBook } from './yt.js';
 import { hasNative, nfcStart } from './native.js';
 import { setScene, setSceneActive, getScene } from './scenes.js';
+import { original } from './ytplayer.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -14,6 +15,8 @@ let stopNfc = null;
 let draft = { id: '', lang: 'nl', cover: '' };
 let book = null, pages = [], idx = 0, busy = false, sx = null;
 let polishId = null, polishText = { id: '', text: '' };
+let source = localStorage.getItem('leaf.source') === 'original' ? 'original' : 'voice';
+let origOn = false, tick = 0;
 const polishFailed = new Set();
 const page = $('#page'), textEl = $('#r-text');
 
@@ -68,6 +71,12 @@ function go(name, arg) {
   location.hash = arg ? `${name}/${encodeURIComponent(arg)}` : name;
 }
 
+function stopOriginal() {
+  origOn = false;
+  if (tick) { clearInterval(tick); tick = 0; }
+  original.stop();
+}
+
 function route() {
   const [name = 'home', arg] = location.hash.slice(1).split('/');
   const view = views[name] ? name : 'home';
@@ -80,6 +89,7 @@ function route() {
   sheet.classList.remove('show');
   try {
     setSceneActive(view === 'read');
+    stopOriginal();
     TTS.stop(); setPlay(false);
     if (isHome) { renderShelf(); setTab('home', false); }
     stopScan();
@@ -105,15 +115,36 @@ $$('#tabbar button').forEach(b => b.onclick = () => {
   setTimeout(() => go(name), 320);
 });
 
-/* ---------- reading background ---------- */
+/* ---------- reading background and listening source ---------- */
+const canOriginal = b => !!b && (b.chapters || []).some(c => c.vid && c.times && c.times.length);
 function markScene() { $$('#scene-chips .chip').forEach(c => c.classList.toggle('on', c.dataset.scene === getScene())); }
-$('#scene-btn').onclick = () => { buzz(); sheet.classList.toggle('show'); markScene(); };
+function markSource() {
+  $$('#source-chips .chip').forEach(c => c.classList.toggle('on', c.dataset.source === source));
+  $('#source-hint').textContent = source === 'original' && book && !canOriginal(book)
+    ? 'This book has no synced original audio. Add it again to get it.'
+    : '';
+}
+$('#scene-btn').onclick = () => { buzz(); sheet.classList.toggle('show'); markScene(); markSource(); };
 $('#scene-chips').onclick = e => {
   const c = e.target.closest('.chip'); if (!c) return;
   buzz();
   setScene(c.dataset.scene);
   markScene();
   setTimeout(() => sheet.classList.remove('show'), 250);
+};
+$('#source-chips').onclick = e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  buzz();
+  const next = c.dataset.source;
+  if (next === 'original' && book && !canOriginal(book)) {
+    $('#source-hint').textContent = 'This book has no synced original audio. Add it again to get it.';
+    return;
+  }
+  stopOriginal(); TTS.stop(); setPlay(false);
+  source = next;
+  localStorage.setItem('leaf.source', source);
+  markSource();
+  if (pages.length) counter();
 };
 document.addEventListener('pointerdown', e => {
   if (sheet.classList.contains('show') && !e.target.closest('#scene-sheet, #scene-btn')) sheet.classList.remove('show');
@@ -347,7 +378,7 @@ async function maybePolish() {
       chs => saveChapters(id, chs, false)
     );
     saveChapters(id, copy.chapters, true);
-    if (book && book.id === id && idx === 0 && !TTS.active) {
+    if (book && book.id === id && idx === 0 && !TTS.active && !origOn) {
       book = DB.get(id);
       pages = buildPages(book);
       draw();
@@ -428,19 +459,33 @@ function buildPages(b) {
   const out = [{ type: 'front' }];
   const chapters = b.chapters?.length ? b.chapters : [{ title: '', paras: [b.text || ''] }];
   for (const ch of chapters) {
-    const blocks = ch.paras.flatMap(p => splitPara(p));
-    let cur = [], words = 0, first = true;
+    /* every block keeps an estimated start time in the original video */
+    const blocks = [];
+    ch.paras.forEach((p, i) => {
+      const t0 = ch.times ? ch.times[i] : undefined;
+      const parts = splitPara(p);
+      const total = parts.reduce((n, x) => n + wc(x), 0) || 1;
+      const nextT = ch.times ? ch.times[i + 1] : undefined;
+      const dur = nextT !== undefined && t0 !== undefined ? Math.max(1, nextT - t0) : total / 2.4;
+      let before = 0;
+      for (const x of parts) {
+        blocks.push({ text: x, t: t0 === undefined ? undefined : t0 + dur * (before / total) });
+        before += wc(x);
+      }
+    });
+    let cur = [], words = 0, first = true, curT;
     const push = () => {
       if (!cur.length && !(first && ch.title)) return;
       while (cur.length && isBreak(cur[cur.length - 1])) cur.pop();
-      out.push({ type: 'text', chap: ch.title, title: first ? ch.title : '', paras: cur });
-      cur = []; words = 0; first = false;
+      out.push({ type: 'text', chap: ch.title, title: first ? ch.title : '', paras: cur, t: curT, vid: ch.vid });
+      cur = []; words = 0; first = false; curT = undefined;
     };
     for (const bl of blocks) {
-      const n = wc(bl);
+      const n = wc(bl.text);
       if (cur.length && words + n > 80) push();
-      if (!cur.length && isBreak(bl)) continue;
-      cur.push(bl); words += n;
+      if (!cur.length && isBreak(bl.text)) continue;
+      if (!cur.length) curT = bl.t;
+      cur.push(bl.text); words += n;
     }
     push();
   }
@@ -474,11 +519,13 @@ function openBook(id) {
   idx = pr ? Math.max(0, Math.min(pr.idx, pages.length - 1)) : 0;
   draw();
   $('#r-note').textContent = polishText.id === id ? polishText.text : '';
+  markSource();
   maybePolish();
 }
 function counter() {
   const p = pages[idx];
-  $('#r-count').textContent = p.type === 'front' ? 'Front page' : `${p.chap ? `${plain(p.chap)} \u00b7 ` : ''}${idx} of ${pages.length - 1}`;
+  const where = p.type === 'front' ? 'Front page' : `${p.chap ? `${plain(p.chap)} \u00b7 ` : ''}${idx} of ${pages.length - 1}`;
+  $('#r-count').textContent = source === 'original' ? `${where} \u00b7 original audio` : where;
 }
 
 function aiControls() {
@@ -558,11 +605,25 @@ function draw() {
   $('#next').textContent = idx === 0 ? 'Start reading' : idx === pages.length - 1 ? 'Finished' : 'Next page';
   PROG.set(book.id, idx, pages.length);
 }
+function showPage(j) { idx = j; draw(); }
+
 function change(dir, mode) {
   const n = idx + dir;
   if (busy || n < 0 || n >= pages.length) return snapBack();
-  busy = true; TTS.stop(); setPlay(false); buzz(10);
-  const done = () => { idx = n; draw(); page.style.transform = ''; page.classList.remove('snap', 'drag', 'fade'); busy = false; };
+  const wasOrig = origOn;
+  busy = true; buzz(10);
+  if (!wasOrig) { TTS.stop(); setPlay(false); }
+  const done = () => {
+    idx = n; draw();
+    page.style.transform = ''; page.classList.remove('snap', 'drag', 'fade'); busy = false;
+    if (wasOrig) {
+      const k = pages[idx].t !== undefined ? idx : firstTimedPage(idx);
+      if (k >= 0) {
+        if (k !== idx) showPage(k);
+        original.play(pages[k].vid, pages[k].t).catch(err => { stopOriginal(); setPlay(false); $('#r-count').textContent = err.message; });
+      }
+    }
+  };
   if (mode === 'fade') {
     page.classList.add('fade');
     setTimeout(done, 340);
@@ -596,10 +657,63 @@ const endDrag = e => {
 page.addEventListener('pointerup', endDrag);
 page.addEventListener('pointercancel', endDrag);
 
+/* ---------- original YouTube audio (video hidden, the page follows the speech) ---------- */
+function firstTimedPage(i) {
+  for (let k = Math.max(1, i); k < pages.length; k++) if (pages[k].vid && pages[k].t !== undefined) return k;
+  return -1;
+}
+function startTick() {
+  if (tick) clearInterval(tick);
+  tick = setInterval(() => {
+    if (!origOn || busy) return;
+    const time = original.time(), vid = original.vid();
+    let j = -1;
+    for (let k = 1; k < pages.length; k++) {
+      const p = pages[k];
+      if (p.vid !== vid || p.t === undefined) continue;
+      if (p.t <= time + 0.3) j = k; else break;
+    }
+    if (j > 0 && j !== idx) showPage(j);
+  }, 600);
+}
+function onOriginalEnded() {
+  if (!origOn) return;
+  const cur = original.vid();
+  const k = pages.findIndex((p, i) => i > idx && p.vid && p.vid !== cur && p.t !== undefined);
+  if (k < 0) { stopOriginal(); setPlay(false); counter(); return; }
+  showPage(k);
+  original.play(pages[k].vid, pages[k].t).catch(err => { stopOriginal(); setPlay(false); $('#r-count').textContent = err.message; });
+}
+original.hooks({
+  error: msg => { stopOriginal(); setPlay(false); $('#r-count').textContent = msg; },
+  ended: onOriginalEnded
+});
+
+function toggleOriginal() {
+  if (origOn) {
+    original.pause();
+    origOn = false;
+    if (tick) { clearInterval(tick); tick = 0; }
+    setPlay(false);
+    counter();
+    return;
+  }
+  const k = pages[idx].t !== undefined && idx > 0 ? idx : firstTimedPage(idx);
+  if (k < 0) { toast('This book has no synced original audio. Add it again to get it.'); return; }
+  origOn = true;
+  setPlay(true);
+  if (k !== idx) showPage(k);
+  $('#r-count').textContent = 'Starting the original audio\u2026';
+  original.play(pages[k].vid, pages[k].t)
+    .then(() => { counter(); startTick(); })
+    .catch(err => { stopOriginal(); setPlay(false); $('#r-count').textContent = err.message; });
+}
+
 /* play / pause */
 function setPlay(on) { $('#i-play').hidden = on; $('#i-pause').hidden = !on; }
 $('#play').onclick = () => {
   buzz();
+  if (source === 'original') return toggleOriginal();
   if (TTS.active) { TTS.stop(); setPlay(false); counter(); return; }
   setPlay(true);
   $('#r-count').textContent = 'Preparing voice\u2026';

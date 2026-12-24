@@ -1,5 +1,6 @@
 /* Finds the book text (YouTube captions, no API key), checks that it is the whole book (and keeps looking when
    it only finds a sample), turns it into a structured ebook and looks up the cover and author.
+   Every paragraph keeps its start time in the video, so the original audio can follow the text.
    Requests go out natively from the phone, so there is no CORS limit. */
 import { hasNative, nativeHttp } from './native.js';
 
@@ -69,14 +70,15 @@ function structure(cues, descCh) {
   const joined = cues.map(c => c.text).join(' ');
   const sparse = (joined.match(/[.!?]/g) || []).length < wc(joined) / 50;
   const chapters = [];
-  let ch = null, para = [], sentence = [], sentWords = 0, paraWords = 0, chWords = 0;
+  let ch = null, para = [], sentence = [], sentWords = 0, paraWords = 0, chWords = 0, sentT = 0, paraT = 0;
 
-  const startChapter = title => { ch = { title, paras: [] }; chapters.push(ch); chWords = 0; };
+  const startChapter = title => { ch = { title, paras: [], times: [] }; chapters.push(ch); chWords = 0; };
   const endSentence = () => {
     if (!sentence.length) return;
     let s = sentence.join(' ').replace(/\s+([,.!?;:])/g, '$1').trim();
     s = s.charAt(0).toUpperCase() + s.slice(1);
     if (!/[.!?\u2026]["\u201d')]?$/.test(s)) s += '.';
+    if (!para.length) paraT = sentT;
     para.push(s);
     paraWords += wc(s);
     sentence = []; sentWords = 0;
@@ -86,6 +88,7 @@ function structure(cues, descCh) {
     if (para.length) {
       if (!ch) startChapter('');
       ch.paras.push(para.join(' '));
+      ch.times.push(paraT);
       chWords += paraWords;
     }
     para = []; paraWords = 0;
@@ -111,7 +114,11 @@ function structure(cues, descCh) {
         text = text.slice(cm[0].length).replace(/^[\s.:,;-]+/, '');
       }
     }
-    if (text) { sentence.push(text); sentWords += wc(text); }
+    if (text) {
+      if (!sentence.length) sentT = c.t;
+      sentence.push(text);
+      sentWords += wc(text);
+    }
     const gap = next ? Math.max(0, next.t - (c.t + (c.d || 0))) : 99;
     const endsPunct = /[.!?\u2026]["\u201d')]?$/.test(text);
     if (endsPunct || gap >= (sparse ? 0.6 : 1.2) || sentWords >= 28) endSentence();
@@ -119,13 +126,13 @@ function structure(cues, descCh) {
     /* a long silence in the middle of a chapter is a scene break */
     if (gap >= 6 && next && ch) {
       endPara();
-      if (ch.paras.length && ch.paras[ch.paras.length - 1] !== '---') ch.paras.push('---');
+      if (ch.paras.length && ch.paras[ch.paras.length - 1] !== '---') { ch.paras.push('---'); ch.times.push(c.t + (c.d || 0)); }
     }
   }
   endPara();
   for (const c of chapters) {
-    while (c.paras.length && c.paras[c.paras.length - 1] === '---') c.paras.pop();
-    while (c.paras.length && c.paras[0] === '---') c.paras.shift();
+    while (c.paras.length && c.paras[c.paras.length - 1] === '---') { c.paras.pop(); c.times.pop(); }
+    while (c.paras.length && c.paras[0] === '---') { c.paras.shift(); c.times.shift(); }
   }
   return { chapters: chapters.filter(c => c.paras.length), sparse };
 }
@@ -196,6 +203,7 @@ async function evaluate(v, lang) {
   if (words < 200) return null;
   const { chapters, sparse } = structure(cues, descChapters(info.desc));
   if (!chapters.length) return null;
+  chapters.forEach(ch => { ch.vid = v.id; });
   return {
     id: v.id, title: v.title, channel: v.channel, seconds: v.seconds, chapters, words, sparse,
     sample: SAMPLE_RE.test(`${v.title} ${info.desc.slice(0, 400)}`), part: partNo(v.title)
