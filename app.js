@@ -269,6 +269,7 @@ function resetAdd() {
   draft = { id: '', lang: 'nl', cover: '' };
   $('#f-title').value = ''; $('#f-text').value = '';
   $('#find-status').textContent = '';
+  $('#find-status').classList.remove('log');
   $('#cover-prev').hidden = true; $('#paste-form').hidden = true;
   $('#add-hint').textContent = 'Hold the tag against the back of your phone.';
   $$('#chips .chip').forEach(c => c.classList.toggle('on', c.dataset.lang === 'nl'));
@@ -313,11 +314,14 @@ function saveAndOpen(title, data, delay = 900) {
   setTimeout(() => go('read', draft.id), delay);
 }
 
+const tail = (log, n = 18) => (log || []).slice(-n).join('\n');
+
 $('#title-form').onsubmit = async e => {
   e.preventDefault();
   const title = $('#f-title').value.trim();
   if (!title) return;
   const st = $('#find-status');
+  st.classList.remove('log');
   st.textContent = 'Searching YouTube\u2026';
   $('#paste-form').hidden = true;
   setBusy(true);
@@ -329,13 +333,17 @@ $('#title-form').onsubmit = async e => {
     if (j.chapters) {
       const r = j.report;
       const weak = r && (r.verdict === 'sample' || r.verdict === 'partial');
-      st.textContent = weak
-        ? `Only found part of it${r.coverage !== null ? ` (about ${r.coverage}%)` : ''}. Saved anyway.`
-        : `Found: ${j.videoTitle}`;
-      saveAndOpen(title, j, weak ? 2200 : 900);
+      if (weak) {
+        st.classList.add('log');
+        st.textContent = `Only found part of it${r.coverage !== null ? ` (about ${r.coverage}%)` : ''}. Saved anyway.\n\n${tail(j.log)}`;
+      } else {
+        st.textContent = `Found: ${j.videoTitle}`;
+      }
+      saveAndOpen(title, j, weak ? 6000 : 900);
       return;
     }
-    st.textContent = 'No captions found for that one. Paste the text instead.';
+    st.classList.add('log');
+    st.textContent = `No usable text found. You can paste the text below.\n\n${tail(j.log)}`;
     $('#paste-form').hidden = false;
   } catch (err) {
     st.textContent = err.message === 'NATIVE_ONLY'

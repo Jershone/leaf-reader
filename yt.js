@@ -1,10 +1,14 @@
 /* Finds the book text (YouTube captions, no API key), checks that it is the whole book (and keeps looking when
    it only finds a sample), turns it into a structured ebook and looks up the cover and author.
    Every paragraph keeps its start time in the video, so the original audio can follow the text.
+   Everything it tries is written to a log that the app shows when something fails.
    Requests go out natively from the phone, so there is no CORS limit. */
 import { hasNative, nativeHttp } from './native.js';
 
 const BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
+
+let LOG = [];
+const note = s => { LOG.push(s); };
 
 async function http(method, url, { headers = {}, json } = {}) {
   if (!hasNative()) throw new Error('NATIVE_ONLY');
@@ -19,6 +23,7 @@ const decodeText = s => unescapeHtml(unescapeHtml(s)).replace(/\s+/g, ' ').trim(
 const toSeconds = s => (s || '').split(':').reverse().reduce((a, v, i) => a + Number(v) * 60 ** i, 0);
 const wc = s => s.split(/\s+/).filter(Boolean).length;
 const titleCase = s => s.replace(/\b\p{L}/gu, c => c.toUpperCase());
+const short = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}\u2026` : s);
 
 /* ---------- captions to cues (with timing) ---------- */
 function parseCues(xml) {
@@ -37,6 +42,20 @@ function parseCues(xml) {
   }
   return out;
 }
+
+/* the json3 caption format: {events:[{tStartMs, dDurationMs, segs:[{utf8}]}]} */
+function parseJson3(body) {
+  const out = [];
+  try {
+    for (const e of JSON.parse(body).events || []) {
+      if (!e.segs) continue;
+      const text = decodeText(e.segs.map(s => s.utf8 || '').join(''));
+      if (text) out.push({ t: (e.tStartMs || 0) / 1000, d: (e.dDurationMs || 0) / 1000, text });
+    }
+  } catch { /* not json */ }
+  return out;
+}
+const parseAny = body => (body.trim().startsWith('{') ? parseJson3(body) : parseCues(body));
 
 /* Remove the fluff: sound tags, music notes, speaker marks, channel promo lines, repeats. */
 const FLUFF = /subscribe|abonneer|duimpje|notificatie|notification|bel(?:-| )?icoon|bell icon|sponsor|patreon|link in (?:the |de )?(?:description|beschrijving)|thanks for (?:watching|listening)|(?:bedankt|dank) voor het (?:kijken|luisteren)|welkom (?:terug )?(?:bij|op) (?:mijn|ons|het) kanaal|welcome back to (?:my|the) channel/i;
@@ -137,11 +156,11 @@ function structure(cues, descCh) {
   return { chapters: chapters.filter(c => c.paras.length), sparse };
 }
 
-/* ---------- YouTube ---------- */
-async function search(query, lang) {
+/* ---------- YouTube search (long videos first) ---------- */
+async function search(query, lang, longOnly) {
   const body = {
     context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: lang, gl: 'NL' } },
-    query, params: 'EgIQAQ=='
+    query, params: longOnly ? 'EgQQARgC' : 'EgIQAQ=='
   };
   const j = JSON.parse(await http('POST', 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false', { json: body }));
   const sections = j.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents || [];
@@ -162,51 +181,77 @@ async function search(query, lang) {
   return videos;
 }
 
+/* ---------- captions: three YouTube app identities, first one that gives a real caption file wins ---------- */
 const CLIENTS = [
   { name: 'ANDROID', version: '20.10.38', ua: 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip',
     extra: { androidSdkVersion: 34, osName: 'Android', osVersion: '14' } },
   { name: 'IOS', version: '20.10.4', ua: 'com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)',
-    extra: { deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' } }
+    extra: { deviceModel: 'iPhone16,2', osName: 'iPhone', osVersion: '18.3.2.22D82' } },
+  { name: 'ANDROID_VR', version: '1.60.19', ua: 'com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip',
+    extra: { deviceMake: 'Oculus', deviceModel: 'Quest 3', androidSdkVersion: 32, osName: 'Android', osVersion: '12L' } }
 ];
 
-async function videoInfo(id) {
+const pickTrack = (tracks, lang) => tracks.find(t => t.languageCode === lang && t.kind !== 'asr')
+  || tracks.find(t => t.languageCode?.startsWith(lang) && t.kind !== 'asr')
+  || tracks.find(t => t.languageCode?.startsWith(lang))
+  || tracks[0];
+
+async function fetchCaptions(id, lang) {
+  let desc = '';
   for (const c of CLIENTS) {
+    let j;
     try {
       const body = {
         context: { client: { clientName: c.name, clientVersion: c.version, hl: 'en', gl: 'US', ...c.extra } },
         videoId: id, contentCheckOk: true, racyCheckOk: true
       };
-      const j = JSON.parse(await http('POST', 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false', { headers: { 'User-Agent': c.ua }, json: body }));
-      const tracks = j.captions?.playerCaptionsTracklistRenderer?.captionTracks;
-      if (tracks?.length) return { tracks, desc: j.videoDetails?.shortDescription || '' };
-    } catch { /* try the next client */ }
+      j = JSON.parse(await http('POST', 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false', { headers: { 'User-Agent': c.ua }, json: body }));
+    } catch (e) { note(`  ${c.name}: ${e.message}`); continue; }
+    const ps = j.playabilityStatus;
+    if (!desc) desc = j.videoDetails?.shortDescription || '';
+    const tracks = j.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+    if (!tracks.length) {
+      note(`  ${c.name}: ${ps?.status || '?'}${ps?.reason ? ` (${short(ps.reason, 48)})` : ''}, no caption tracks`);
+      continue;
+    }
+    const track = pickTrack(tracks, lang);
+    if (!track?.baseUrl) { note(`  ${c.name}: caption track has no address`); continue; }
+    let text = '';
+    try { text = await http('GET', track.baseUrl); } catch (e) { note(`  ${c.name}: caption download failed (${e.message})`); }
+    if (!text.trim()) {
+      try { text = await http('GET', `${track.baseUrl}&fmt=json3`); } catch { /* still empty */ }
+    }
+    if (!text.trim()) { note(`  ${c.name}: caption file was empty (YouTube gate)`); continue; }
+    const cues = parseAny(text);
+    if (!cues.length) { note(`  ${c.name}: could not read the caption file`); continue; }
+    note(`  ${c.name}: ${tracks.length} tracks, using ${track.languageCode}${track.kind === 'asr' ? ' (auto)' : ''}, ${cues.length} lines`);
+    return { cues, desc };
   }
-  return null;
+  return { cues: [], desc };
 }
 
 /* ---------- is it the whole book? ---------- */
 const SAMPLE_RE = /\b(sample|preview|fragment|proefles|proeflui?ster\w*|luistersample|uittreksel|excerpt|trailer|teaser|inkijkexemplaar|free sample|eerste hoofdstuk|first chapter)\b/i;
+const TRAILER_CHANNEL = /google play|play books/i;
 const partNo = title => {
   const m = (title || '').match(/(?:deel|part|teil|partie|parte|episode|aflevering|hoofdstuk|chapter)\s*(\d{1,3})/i);
   return m ? Number(m[1]) : null;
 };
 
-async function evaluate(v, lang) {
-  const info = await videoInfo(v.id);
-  if (!info) return null;
-  const track = info.tracks.find(t => t.languageCode === lang && t.kind !== 'asr')
-    || info.tracks.find(t => t.languageCode?.startsWith(lang))
-    || info.tracks[0];
-  if (!track?.baseUrl) return null;
-  const cues = cleanCues(parseCues(await http('GET', track.baseUrl)));
+async function evaluate(v, lang, onStatus) {
+  note(`\u2022 ${short(v.title, 44)} (${Math.round(v.seconds / 60)} min, ${short(v.channel, 22)})`);
+  onStatus?.(`Checking: ${short(v.title, 40)}`);
+  const { cues: raw, desc } = await fetchCaptions(v.id, lang);
+  const cues = cleanCues(raw);
   const words = cues.reduce((n, c) => n + wc(c.text), 0);
-  if (words < 200) return null;
-  const { chapters, sparse } = structure(cues, descChapters(info.desc));
-  if (!chapters.length) return null;
+  if (words < 200) { note(`  not usable: only ${words} words`); return null; }
+  const { chapters, sparse } = structure(cues, descChapters(desc));
+  if (!chapters.length) { note('  not usable: no readable text'); return null; }
   chapters.forEach(ch => { ch.vid = v.id; });
+  note(`  ok: ${words} words`);
   return {
     id: v.id, title: v.title, channel: v.channel, seconds: v.seconds, chapters, words, sparse,
-    sample: SAMPLE_RE.test(`${v.title} ${info.desc.slice(0, 400)}`), part: partNo(v.title)
+    sample: SAMPLE_RE.test(`${v.title} ${desc.slice(0, 400)}`), part: partNo(v.title)
   };
 }
 
@@ -234,26 +279,36 @@ const SUFFIX = {
   es: ['audiolibro', 'audiolibro completo', 'audiobook']
 };
 
-async function findText(title, lang, expected, onStatus) {
+async function findText(title, lang, expected, author, onStatus) {
   const suffixes = SUFFIX[lang] || SUFFIX.en;
+  const queries = [];
+  if (author) queries.push(`${title} ${author} ${suffixes[0]}`);
+  suffixes.forEach(s => queries.push(`${title} ${s}`));
   const seen = new Set();
   const cands = [];
   const isGood = c => !c.sample && (expected ? c.words >= expected * 0.6 : c.seconds >= 3000);
 
-  outer: for (let qi = 0; qi < suffixes.length; qi++) {
-    if (qi > 0) onStatus?.(`That was a sample or only part of it. Looking for the full book (${qi + 1} of ${suffixes.length})\u2026`);
+  outer: for (let qi = 0; qi < queries.length; qi++) {
+    if (qi > 0) onStatus?.(`Still looking for the full book (${qi + 1} of ${queries.length})\u2026`);
     let vids = [];
     try {
-      vids = (await search(`${title} ${suffixes[qi]}`, lang)).filter(v => v.seconds > 300 && !seen.has(v.id));
-    } catch { continue; }
-    for (const v of vids.slice(0, 5)) {
+      vids = await search(queries[qi], lang, true);
+      if (vids.length < 3) {
+        const more = await search(queries[qi], lang, false);
+        for (const v of more) if (!vids.some(x => x.id === v.id)) vids.push(v);
+      }
+    } catch (e) { note(`search failed: ${e.message}`); continue; }
+    vids = vids.filter(v => v.seconds >= 600 && !seen.has(v.id));
+    const real = vids.filter(v => !TRAILER_CHANNEL.test(v.channel) && !SAMPLE_RE.test(v.title));
+    note(`search "${short(queries[qi], 40)}": ${vids.length} videos, ${vids.length - real.length} trailers skipped`);
+    for (const v of (real.length ? real : vids).slice(0, 6)) {
       seen.add(v.id);
       try {
-        const c = await evaluate(v, lang);
+        const c = await evaluate(v, lang, onStatus);
         if (!c) continue;
         cands.push(c);
         if (isGood(c) && (!expected || c.words >= expected * 0.85)) break outer;
-      } catch { /* next video */ }
+      } catch (e) { note(`  failed: ${e.message}`); }
     }
     if (cands.some(isGood)) break;
   }
@@ -344,16 +399,18 @@ async function findMeta(title) {
         meta = { cover: meta.cover || r.cover, author: meta.author || r.author, pages: meta.pages || r.pages };
         if (meta.cover && meta.author && meta.pages) break;
       }
-    } catch { /* try the next source */ }
+    } catch (e) { note(`book info lookup failed: ${e.message}`); }
   }
   return meta;
 }
 
 export async function findBook(title, lang, onStatus) {
   if (!hasNative()) throw new Error('NATIVE_ONLY');
+  LOG = [];
   const meta = await findMeta(title);
   const expected = meta.pages ? meta.pages * 250 : 0;
-  const text = await findText(title, lang, expected, onStatus);
+  note(`book info: ${meta.author || 'author unknown'}, ${meta.pages ? `${meta.pages} pages (about ${expected} words)` : 'length unknown'}`);
+  const text = await findText(title, lang, expected, meta.author, onStatus);
   const cover = meta.cover || (text ? `https://i.ytimg.com/vi/${text.videoId}/hqdefault.jpg` : '');
-  return { cover, author: meta.author, ...(text || {}) };
+  return { cover, author: meta.author, ...(text || {}), log: LOG.slice() };
 }
