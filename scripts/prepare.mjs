@@ -2,7 +2,7 @@ import fs from 'node:fs';
 
 fs.rmSync('www', { recursive: true, force: true });
 fs.mkdirSync('www', { recursive: true });
-for (const f of ['index.html', 'app.js', 'yt.js', 'tts.js', 'style.css', 'cover.css']) {
+for (const f of ['index.html', 'app.js', 'yt.js', 'tts.js', 'style.css', 'cover.css', 'views.css']) {
   fs.copyFileSync(f, `www/${f}`);
 }
 console.log('www ready');

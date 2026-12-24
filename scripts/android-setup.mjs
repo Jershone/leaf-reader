@@ -39,20 +39,25 @@ public class LeafNfcPlugin extends Plugin {
     if (adapter == null) { call.reject("This phone has no NFC"); return; }
     if (!adapter.isEnabled()) { call.reject("NFC is turned off in Settings"); return; }
     final int flags = NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B
-        | NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V;
+        | NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V
+        | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK;
     activity.runOnUiThread(new Runnable() {
       public void run() {
-        adapter.enableReaderMode(activity, new NfcAdapter.ReaderCallback() {
-          public void onTagDiscovered(Tag tag) {
-            JSObject o = new JSObject();
-            o.put("id", hex(tag.getId()));
-            StringBuilder techs = new StringBuilder();
-            for (String t : tag.getTechList()) { techs.append(t).append(","); }
-            o.put("techs", techs.toString());
-            notifyListeners("tag", o);
-          }
-        }, flags, null);
-        call.resolve();
+        try {
+          adapter.enableReaderMode(activity, new NfcAdapter.ReaderCallback() {
+            public void onTagDiscovered(Tag tag) {
+              JSObject o = new JSObject();
+              o.put("id", hex(tag.getId()));
+              StringBuilder techs = new StringBuilder();
+              for (String t : tag.getTechList()) { techs.append(t.replace("android.nfc.tech.", "")).append(" "); }
+              o.put("techs", techs.toString().trim());
+              notifyListeners("tag", o);
+            }
+          }, flags, null);
+          call.resolve();
+        } catch (Exception e) {
+          call.reject("NFC reader error: " + e.getMessage());
+        }
       }
     });
   }
@@ -62,7 +67,9 @@ public class LeafNfcPlugin extends Plugin {
     final Activity activity = getActivity();
     activity.runOnUiThread(new Runnable() {
       public void run() {
-        if (adapter != null) { adapter.disableReaderMode(activity); }
+        try {
+          if (adapter != null) { adapter.disableReaderMode(activity); }
+        } catch (Exception e) { /* already stopped */ }
         call.resolve();
       }
     });

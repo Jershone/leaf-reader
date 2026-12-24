@@ -4,6 +4,20 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const buzz = (ms = 8) => navigator.vibrate && navigator.vibrate(ms);
 
+/* the voice module can never take the app down */
+const TTS = window.TTS || { active: false, stop() {}, speak(t, l, ui) { ui.error?.('Voice is not available.'); } };
+
+/* ---------- toast + error catching ---------- */
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => t.classList.remove('show'), 4500);
+}
+window.addEventListener('error', e => toast(`Error: ${e.message}`));
+window.addEventListener('unhandledrejection', e => toast(`Error: ${e.reason?.message || e.reason}`));
+
 /* ---------- library (stored on the phone) ---------- */
 const DB = {
   all() { try { return JSON.parse(localStorage.getItem('leaf.books') || '{}'); } catch { return {}; } },
@@ -23,17 +37,20 @@ function go(name, arg) {
 function route() {
   const [name = 'home', arg] = location.hash.slice(1).split('/');
   const view = views[name] ? name : 'home';
+  document.body.dataset.view = view;
   Object.entries(views).forEach(([k, el]) => el.classList.toggle('show', k === view));
   const isHome = view === 'home';
   tabbar.classList.toggle('hide', !isHome);
   back.classList.toggle('show', !isHome);
   $('#progress').style.width = '0';
-  TTS.stop(); setPlay(false);
-  if (isHome) { renderShelf(); setTab('home', false); }
-  stopScan();
-  if (view === 'start') startScan();
-  if (view === 'add') startAdd(decodeURIComponent(arg || ''));
-  if (view === 'read') openBook(decodeURIComponent(arg || ''));
+  try {
+    TTS.stop(); setPlay(false);
+    if (isHome) { renderShelf(); setTab('home', false); }
+    stopScan();
+    if (view === 'start') startScan();
+    if (view === 'add') startAdd(decodeURIComponent(arg || ''));
+    if (view === 'read') openBook(decodeURIComponent(arg || ''));
+  } catch (err) { toast(`Error: ${err.message}`); }
 }
 window.addEventListener('hashchange', route);
 
@@ -84,8 +101,8 @@ const LeafNfc = native ? window.Capacitor.registerPlugin('LeafNfc') : null;
 
 async function nfcListen(onId, onFail) {
   if (native) {
-    const handle = await LeafNfc.addListener('tag', e => onId(e.id));
-    try { await LeafNfc.start(); } catch (err) { handle.remove(); throw err; }
+    const handle = await LeafNfc.addListener('tag', e => { if (e.techs) console.log('tag', e.techs); onId(e.id); });
+    try { await LeafNfc.start(); } catch (err) { await handle.remove(); throw err; }
     return () => { LeafNfc.stop().catch(() => {}); handle.remove(); };
   }
   if (!('NDEFReader' in window)) throw new Error('NO_WEBNFC');
@@ -96,8 +113,9 @@ async function nfcListen(onId, onFail) {
   return () => ac.abort();
 }
 function nfcMessage(err) {
-  if (err.message === 'NO_WEBNFC') return 'NFC needs the Leaf app or Chrome on Android. Type the number below instead.';
-  return `NFC could not start (${err.message || err.name}). Type the number below instead.`;
+  const msg = (err && (err.message || err.errorMessage || err.name)) || String(err);
+  if (msg === 'NO_WEBNFC') return 'NFC needs the Leaf app or Chrome on Android. Type the number below instead.';
+  return `NFC could not start (${msg}). Type the number below instead.`;
 }
 
 let stopNfc = null;
@@ -130,7 +148,7 @@ function resetAdd() {
   $('#f-title').value = ''; $('#f-text').value = '';
   $('#find-status').textContent = '';
   $('#cover-prev').hidden = true; $('#paste-form').hidden = true;
-  $('#add-hint').textContent = 'Hold the back of your phone to the tag.';
+  $('#add-hint').textContent = 'Hold the tag against the back of your phone.';
   $$('#chips .chip').forEach(c => c.classList.toggle('on', c.dataset.lang === 'nl'));
   setBusy(false);
 }
@@ -143,7 +161,7 @@ async function startAdd(prefId) {
   const hint = $('#add-hint');
   try {
     stopNfc = await nfcListen(nameStep, () => { hint.textContent = 'Could not read that tag. Try again or type the number.'; });
-    hint.textContent = 'Ready. Hold the back of your phone to the tag.';
+    hint.textContent = 'Ready. Hold the tag against the back of your phone.';
   } catch (err) { hint.textContent = nfcMessage(err); }
 }
 function nameStep(id) {
@@ -151,7 +169,7 @@ function nameStep(id) {
   if (DB.get(id)) { buzz(20); return go('read', id); }
   stopScan(); buzz(20);
   draft.id = id;
-  $('#add-id').textContent = `Tag ${id}`;
+  $('#add-id').textContent = `Step 2 of 2 \u00b7 Tag ${id}`;
   showAddStep('name');
   setTimeout(() => $('#f-title').focus(), 250);
 }

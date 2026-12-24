@@ -1,0 +1,38 @@
+/* Listen (start) and Add get their own mood. The body gets data-view="start" or "add". */
+.ambient i{transition:background 1.2s ease}
+
+/* ---------- toast ---------- */
+.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 110px);transform:translate(-50%,20px);opacity:0;
+  max-width:86vw;padding:12px 18px;border-radius:18px;z-index:60;font-size:.9rem;text-align:center;pointer-events:none;
+  transition:opacity .35s var(--soft),transform .5s var(--spring)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- Listen: warm amber glow, pulsing rings ---------- */
+body[data-view="start"] .ambient i:nth-child(1){background:#6b4a2a}
+body[data-view="start"] .ambient i:nth-child(2){background:#7a5a30}
+body[data-view="start"] .ambient i:nth-child(3){background:#9a7440}
+#v-start .orb span{border-color:rgba(236,210,170,.45)}
+
+/* ---------- Add: green viewfinder with a scan line ---------- */
+body[data-view="add"] .ambient i:nth-child(1){background:#2f4527}
+body[data-view="add"] .ambient i:nth-child(2){background:#5f8250}
+body[data-view="add"] .ambient i:nth-child(3){background:#3a3d24}
+#v-add h2{font-size:1.75rem;letter-spacing:-.03em}
+#v-add .eyebrow{color:var(--vine);letter-spacing:.22em}
+#v-add .manual{border-color:rgba(165,200,140,.35)}
+#v-add .manual button{background:var(--vine);color:#10190c}
+#v-add .chip.on{box-shadow:0 0 18px rgba(125,156,104,.35)}
+
+.scanner{position:relative;width:240px;height:160px;border-radius:26px;overflow:hidden;display:grid;place-items:center;margin:6px 0 10px;
+  background:linear-gradient(160deg,rgba(125,156,104,.18),rgba(125,156,104,.04));border:1px solid rgba(165,200,140,.3);
+  box-shadow:0 24px 50px -16px rgba(0,0,0,.6),inset 0 1px 0 rgba(220,240,200,.18)}
+.scanner svg{width:44px;height:44px;stroke:var(--vine);fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.9}
+.scanner i{position:absolute;width:28px;height:28px;border:2px solid var(--vine)}
+.scanner i:nth-of-type(1){top:12px;left:12px;border-right:0;border-bottom:0;border-radius:12px 0 0 0}
+.scanner i:nth-of-type(2){top:12px;right:12px;border-left:0;border-bottom:0;border-radius:0 12px 0 0}
+.scanner i:nth-of-type(3){bottom:12px;left:12px;border-right:0;border-top:0;border-radius:0 0 0 12px}
+.scanner i:nth-of-type(4){bottom:12px;right:12px;border-left:0;border-top:0;border-radius:0 0 12px 0}
+.scanner b{position:absolute;left:16px;right:16px;top:16px;height:2px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--vine),transparent);box-shadow:0 0 16px var(--vine);
+  animation:sweep 2.2s ease-in-out infinite alternate}
+@keyframes sweep{to{top:calc(100% - 18px)}}

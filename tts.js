@@ -1,11 +1,13 @@
-/* On-device neural TTS: Piper (VITS) voices running in the browser via ONNX Runtime.
+/* On-device neural TTS: Piper (VITS) voices running via ONNX Runtime.
+   The voice library loads only when you press play, so a failed download can never break the app.
    Voices download once on first use and are cached in the browser's private file system. */
-import * as vits from 'https://esm.sh/@diffusionstudio/vits-web';
 
 const PREFIXES = { nl: ['nl_NL-', 'nl_'], en: ['en_US-', 'en_'], de: ['de_DE-', 'de_'], fr: ['fr_FR-', 'fr_'], es: ['es_ES-', 'es_'] };
-let voiceIds = null, run = 0, audio = null, playing = false;
+let lib = null, voiceIds = null, run = 0, audio = null, playing = false;
 
-async function pickVoice(lang) {
+const loadVits = () => (lib ||= import('https://esm.sh/@diffusionstudio/vits-web'));
+
+async function pickVoice(vits, lang) {
   voiceIds ||= Object.keys(await vits.voices());
   for (const p of PREFIXES[lang] || [lang + '_']) {
     const list = voiceIds.filter(v => v.startsWith(p));
@@ -47,7 +49,8 @@ window.TTS = {
     const id = ++run;
     playing = true;
     try {
-      const voice = await pickVoice(lang);
+      const vits = await loadVits();
+      const voice = await pickVoice(vits, lang);
       if (!voice) { playing = false; ui.error?.('No neural voice for this language yet.'); return; }
       if (!(await vits.stored()).includes(voice)) {
         await vits.download(voice, p => ui.progress?.(p.total ? p.loaded / p.total : 0));
@@ -66,6 +69,7 @@ window.TTS = {
       playing = false;
       ui.done?.();
     } catch (err) {
+      lib = null;
       if (id === run) { playing = false; ui.error?.('Could not load the voice. Check your connection.'); }
     }
   },
