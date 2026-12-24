@@ -1,6 +1,7 @@
 /* Talks to the Android side (LeafNative) directly. No Capacitor JavaScript runtime needed. */
 
 export const hasNative = () => !!window.LeafNative;
+export const hasNativeTts = () => typeof window.LeafNative?.speak === 'function';
 
 /* ---------- NFC ---------- */
 let tagCb = null, readyCb = null, errCb = null;
@@ -51,4 +52,26 @@ export function nativeHttp(method, url, headers = {}, body = '') {
     try { window.LeafNative.http(id, method, url, JSON.stringify(headers), body); }
     catch (err) { pending.delete(id); reject(err); }
   });
+}
+
+/* ---------- Voice (Android text to speech) ---------- */
+const speaking = new Map();
+let sseq = 0;
+
+window.__leafTtsStart = id => { const s = speaking.get(id); if (s && s.onStart) s.onStart(); };
+window.__leafTtsDone = id => { const s = speaking.get(id); if (s) { speaking.delete(id); s.resolve(); } };
+window.__leafTtsErr = (id, msg) => { const s = speaking.get(id); if (s) { speaking.delete(id); s.reject(new Error(msg)); } };
+
+export function nativeSpeak(text, lang, onStart) {
+  return new Promise((resolve, reject) => {
+    const id = 'u' + (++sseq);
+    speaking.set(id, { resolve, reject, onStart });
+    try { window.LeafNative.speak(id, text, lang); }
+    catch (err) { speaking.delete(id); reject(err); }
+  });
+}
+
+export function nativeStopSpeak() {
+  speaking.clear();
+  try { window.LeafNative?.stopSpeak?.(); } catch { /* ignore */ }
 }

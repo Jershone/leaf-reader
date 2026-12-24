@@ -21,9 +21,19 @@
 <main id="app">
   <section class="view" id="v-home">
     <header class="hero">
-      <p class="eyebrow">Your library</p>
-      <h1>Good to see you.</h1>
+      <p class="eyebrow" id="h-date">Your library</p>
+      <h1 id="h-greet">Good to see you.</h1>
     </header>
+    <button class="resume glass" id="resume" hidden>
+      <span class="rcv cv" id="resume-cv"></span>
+      <span class="rtx">
+        <small>Continue</small>
+        <b id="resume-title"></b>
+        <i class="bar"><u id="resume-bar"></u></i>
+        <em id="resume-meta"></em>
+      </span>
+      <svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
+    </button>
     <div class="shelf" id="shelf"></div>
   </section>
 
@@ -83,7 +93,7 @@
       <p class="muted" id="r-count"></p>
     </header>
     <div class="stage" id="stage">
-      <article class="page glass" id="page"><p id="r-text"></p></article>
+      <article class="page glass" id="page"><div id="r-text"></div></article>
     </div>
     <div class="r-controls">
       <button class="round glass" id="play" aria-label="Play or pause">

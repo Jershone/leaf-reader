@@ -14,6 +14,21 @@ let draft = { id: '', lang: 'nl', cover: '' };
 let book = null, pages = [], idx = 0, busy = false, sx = null;
 const page = $('#page'), textEl = $('#r-text');
 
+const EMPTY_HTML = `
+  <div class="empty-art">
+    <svg viewBox="0 0 160 120" aria-hidden="true">
+      <rect class="plank" x="20" y="88" width="120" height="6" rx="3"/>
+      <rect class="b1" x="34" y="40" width="16" height="48" rx="3"/>
+      <rect class="b2" x="54" y="28" width="18" height="60" rx="3"/>
+      <rect class="b3" x="76" y="46" width="14" height="42" rx="3"/>
+      <rect class="b4" x="94" y="36" width="20" height="52" rx="3" transform="rotate(8 104 88)"/>
+      <path class="leaf" d="M122 80c0-14 10-24 22-26-1 14-8 24-22 26z"/>
+    </svg>
+    <h3>Your shelf is waiting</h3>
+    <p>Scan the tag on a library book and it appears here, with its cover and every chapter.</p>
+    <button class="pill" id="empty-add">Add your first book</button>
+  </div>`;
+
 /* ---------- toast + error catching ---------- */
 function toast(msg) {
   const t = $('#toast');
@@ -25,11 +40,20 @@ function toast(msg) {
 window.addEventListener('error', e => toast(`Error: ${e.message}`));
 window.addEventListener('unhandledrejection', e => toast(`Error: ${e.reason?.message || e.reason}`));
 
-/* ---------- library (stored on the phone) ---------- */
+/* ---------- library and reading progress (stored on the phone) ---------- */
 const DB = {
   all() { try { return JSON.parse(localStorage.getItem('leaf.books') || '{}'); } catch { return {}; } },
   get(id) { return this.all()[id]; },
-  put(book) { const b = this.all(); b[book.id] = book; localStorage.setItem('leaf.books', JSON.stringify(b)); }
+  put(bk) { const b = this.all(); b[bk.id] = bk; localStorage.setItem('leaf.books', JSON.stringify(b)); }
+};
+const PROG = {
+  all() { try { return JSON.parse(localStorage.getItem('leaf.progress') || '{}'); } catch { return {}; } },
+  get(id) { return this.all()[id]; },
+  set(id, i, total) {
+    const p = this.all(); p[id] = { idx: i, total };
+    localStorage.setItem('leaf.progress', JSON.stringify(p));
+    localStorage.setItem('leaf.last', id);
+  }
 };
 
 /* ---------- router ---------- */
@@ -76,29 +100,81 @@ $$('#tabbar button').forEach(b => b.onclick = () => {
   setTimeout(() => go(name), 320);
 });
 
-/* ---------- home shelf ---------- */
+/* ---------- covers ---------- */
+function hue(s) {
+  let h = 0;
+  for (const ch of s || '') h = (h * 31 + ch.charCodeAt(0)) % 360;
+  return 20 + (h % 120);
+}
+function applyCover(el, bk) {
+  el.replaceChildren();
+  el.classList.remove('gen');
+  el.style.backgroundImage = '';
+  el.style.setProperty('--h', hue(bk.title));
+  const t = document.createElement('em');
+  t.textContent = bk.title;
+  el.appendChild(t);
+  if (bk.cover) el.style.backgroundImage = `url("${bk.cover}")`;
+  else el.classList.add('gen');
+}
+
+/* ---------- home ---------- */
+function greeting() {
+  const h = new Date().getHours();
+  return h < 5 ? 'Late night reading.' : h < 12 ? 'Good morning.' : h < 18 ? 'Good afternoon.' : 'Good evening.';
+}
+function percent(pr) { return pr && pr.total > 1 ? Math.min(100, Math.round((pr.idx / (pr.total - 1)) * 100)) : 0; }
+
+function renderResume() {
+  const id = localStorage.getItem('leaf.last');
+  const bk = id && DB.get(id);
+  const r = $('#resume');
+  if (!bk) { r.hidden = true; return; }
+  r.hidden = false;
+  applyCover($('#resume-cv'), bk);
+  $('#resume-title').textContent = bk.title;
+  const pr = PROG.get(id);
+  $('#resume-bar').style.width = `${percent(pr)}%`;
+  $('#resume-meta').textContent = pr && pr.idx > 0 ? `Page ${pr.idx} of ${pr.total - 1}` : 'Ready to start';
+  r.onclick = () => { buzz(); go('read', id); };
+}
+
 function renderShelf() {
+  $('#h-date').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+  $('#h-greet').textContent = greeting();
   const books = Object.values(DB.all());
+  renderResume();
   const shelf = $('#shelf');
+  shelf.replaceChildren();
   if (!books.length) {
-    shelf.innerHTML = '<div class="empty glass">Nothing here yet.<br>Tap the plus to add your first book.</div>';
+    shelf.className = 'shelf';
+    shelf.innerHTML = EMPTY_HTML;
+    $('#empty-add').onclick = () => { buzz(); go('add'); };
     return;
   }
-  shelf.innerHTML = '';
-  books.forEach(bk => {
+  shelf.className = 'shelf grid';
+  books.forEach((bk, i) => {
     const el = document.createElement('button');
-    el.className = 'book glass';
-    el.innerHTML = `<span class="dot"></span><span><b></b><small></small></span>`;
-    $('b', el).textContent = bk.title;
-    $('small', el).textContent = `${bk.lang.toUpperCase()} \u00b7 tag ${bk.id}`;
-    if (bk.cover) {
-      const dot = $('.dot', el);
-      dot.classList.add('img');
-      dot.style.backgroundImage = `url("${bk.cover}")`;
-    }
+    el.className = 'tile';
+    el.style.setProperty('--d', `${i * 70}ms`);
+    const cv = document.createElement('span');
+    cv.className = 'cv';
+    applyCover(cv, bk);
+    const b = document.createElement('b');
+    b.textContent = bk.title;
+    const s = document.createElement('small');
+    const pr = PROG.get(bk.id);
+    s.textContent = pr && pr.idx > 0 ? `${percent(pr)}% read` : (bk.author || bk.lang.toUpperCase());
+    el.append(cv, b, s);
     el.onclick = () => { buzz(); go('read', bk.id); };
     shelf.appendChild(el);
   });
+  const add = document.createElement('button');
+  add.className = 'tile add';
+  add.style.setProperty('--d', `${books.length * 70}ms`);
+  add.innerHTML = '<span class="cv"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>Add a book</b>';
+  add.onclick = () => { buzz(); go('add'); };
+  shelf.appendChild(add);
 }
 
 /* ---------- NFC: native reader in the app (incl. ISO 15693), Web NFC in Chrome ---------- */
@@ -177,8 +253,11 @@ $('#chips').onclick = e => {
   $$('#chips .chip').forEach(x => x.classList.toggle('on', x === c));
 };
 
-function saveAndOpen(title, text, extra = {}) {
-  DB.put({ id: draft.id, title, lang: draft.lang, text, cover: draft.cover, videoId: extra.videoId || '' });
+function saveAndOpen(title, data) {
+  DB.put({
+    id: draft.id, title, lang: draft.lang, cover: data.cover || draft.cover || '',
+    author: data.author || '', chapters: data.chapters, videoId: data.videoId || ''
+  });
   buzz(25);
   setTimeout(() => go('read', draft.id), 900);
 }
@@ -196,9 +275,9 @@ $('#title-form').onsubmit = async e => {
     draft.cover = j.cover || '';
     const prev = $('#cover-prev');
     if (j.cover) { prev.src = j.cover; prev.hidden = false; } else prev.hidden = true;
-    if (j.text) {
+    if (j.chapters) {
       st.textContent = `Found: ${j.videoTitle}`;
-      saveAndOpen(title, j.text, { videoId: j.videoId });
+      saveAndOpen(title, j);
       return;
     }
     st.textContent = 'No captions found for that one. Paste the text instead.';
@@ -214,31 +293,96 @@ $('#title-form').onsubmit = async e => {
 $('#paste-form').onsubmit = e => {
   e.preventDefault();
   const text = $('#f-text').value.trim();
-  if (text) saveAndOpen($('#f-title').value.trim(), text);
+  if (!text) return;
+  const paras = text.split(/\n{2,}/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  saveAndOpen($('#f-title').value.trim(), { chapters: [{ title: '', paras }], cover: draft.cover });
 };
 
-/* ---------- reader ---------- */
-function paginate(text) {
-  const words = text.split(/\s+/), out = [];
-  for (let i = 0; i < words.length; i += 70) out.push(words.slice(i, i + 70).join(' '));
+/* ---------- reader: front page, chapters, pages ---------- */
+const wc = s => s.split(/\s+/).filter(Boolean).length;
+
+function chunkWords(x, n) {
+  const w = x.split(/\s+/), o = [];
+  for (let i = 0; i < w.length; i += n) o.push(w.slice(i, i + n).join(' '));
+  return o;
+}
+function splitPara(p, max = 80) {
+  if (wc(p) <= max) return [p];
+  const sents = p.match(/[^.!?]+[.!?]+["\u201d')]*\s*|[^.!?]+$/g) || [p];
+  const out = [];
+  let cur = '';
+  for (const s of sents) {
+    if (cur && wc(cur + s) > max) { out.push(cur.trim()); cur = ''; }
+    cur += s;
+  }
+  if (cur.trim()) out.push(cur.trim());
+  return out.flatMap(x => (wc(x) > max * 1.6 ? chunkWords(x, max) : [x]));
+}
+function buildPages(b) {
+  const out = [{ type: 'front' }];
+  const chapters = b.chapters?.length ? b.chapters : [{ title: '', paras: [b.text || ''] }];
+  for (const ch of chapters) {
+    const blocks = ch.paras.flatMap(p => splitPara(p));
+    let cur = [], words = 0, first = true;
+    const push = () => {
+      if (!cur.length && !(first && ch.title)) return;
+      out.push({ type: 'text', chap: ch.title, title: first ? ch.title : '', paras: cur });
+      cur = []; words = 0; first = false;
+    };
+    for (const bl of blocks) {
+      const n = wc(bl);
+      if (cur.length && words + n > 95) push();
+      cur.push(bl); words += n;
+    }
+    push();
+  }
   return out;
 }
+function pageSpeech(p) {
+  if (p.type === 'front') return `${book.title}.${book.author ? ` ${book.author}.` : ''}`;
+  return `${p.title ? `${p.title}. ` : ''}${p.paras.join(' ')}`;
+}
+
 function openBook(id) {
   book = DB.get(id);
-  if (!book || !book.text) return go('home');
-  pages = paginate(book.text); idx = 0;
-  $('#r-title').textContent = book.title;
-  const c = $('#r-cover');
-  if (book.cover) { c.src = book.cover; c.hidden = false; } else c.hidden = true;
+  if (!book || !(book.chapters?.length || book.text)) return go('home');
+  pages = buildPages(book);
+  const pr = PROG.get(id);
+  idx = pr ? Math.max(0, Math.min(pr.idx, pages.length - 1)) : 0;
   draw();
 }
-function counter() { $('#r-count').textContent = `Page ${idx + 1} of ${pages.length}`; }
+function counter() {
+  const p = pages[idx];
+  $('#r-count').textContent = p.type === 'front' ? 'Front page' : `${p.chap ? `${p.chap} \u00b7 ` : ''}${idx} of ${pages.length - 1}`;
+}
 function draw() {
-  textEl.textContent = pages[idx];
+  const p = pages[idx];
+  textEl.replaceChildren();
+  if (p.type === 'front') {
+    const f = document.createElement('div');
+    f.className = 'front';
+    const cv = document.createElement('span');
+    cv.className = 'fc cv';
+    applyCover(cv, book);
+    const h = document.createElement('h3');
+    h.textContent = book.title;
+    f.append(cv, h);
+    if (book.author) { const a = document.createElement('small'); a.textContent = book.author; f.append(a); }
+    const chapterCount = (book.chapters || []).filter(c => c.title).length;
+    const m = document.createElement('em');
+    m.textContent = `${pages.length - 1} pages${chapterCount > 1 ? ` \u00b7 ${chapterCount} chapters` : ''}`;
+    f.append(m);
+    textEl.append(f);
+  } else {
+    if (p.title) { const h = document.createElement('h4'); h.className = 'chap'; h.textContent = p.title; textEl.append(h); }
+    p.paras.forEach(t => { const e = document.createElement('p'); e.textContent = t; textEl.append(e); });
+  }
+  $('#r-title').textContent = idx === 0 ? '' : book.title;
   page.scrollTop = 0;
   counter();
-  $('#progress').style.width = `${((idx + 1) / pages.length) * 100}%`;
-  $('#next').textContent = idx === pages.length - 1 ? 'Finished' : 'Next page';
+  $('#progress').style.width = `${(idx / Math.max(1, pages.length - 1)) * 100}%`;
+  $('#next').textContent = idx === 0 ? 'Start reading' : idx === pages.length - 1 ? 'Finished' : 'Next page';
+  PROG.set(book.id, idx, pages.length);
 }
 function change(dir, mode) {
   const n = idx + dir;
@@ -282,7 +426,7 @@ $('#play').onclick = () => {
   if (TTS.active) { TTS.stop(); setPlay(false); counter(); return; }
   setPlay(true);
   $('#r-count').textContent = 'Preparing voice\u2026';
-  TTS.speak(pages[idx], book.lang, {
+  TTS.speak(pageSpeech(pages[idx]), book.lang, {
     progress: p => { $('#r-count').textContent = `Downloading voice ${Math.round(p * 100)}%`; },
     state: s => { if (s === 'playing') counter(); },
     error: m => { $('#r-count').textContent = m; setPlay(false); },

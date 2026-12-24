@@ -1,6 +1,6 @@
-/* On-device neural TTS: Piper (VITS) voices running via ONNX Runtime.
-   The voice library loads only when you press play, so a failed download can never break the app.
-   Voices download once on first use and are cached in the browser's private file system. */
+/* Voice. First choice: the best installed Android voice (fast, offline, many languages).
+   Fallback: Piper neural voices in the browser, used only when Android has no voice for the language. */
+import { hasNativeTts, nativeSpeak, nativeStopSpeak } from './native.js';
 
 const PREFIXES = { nl: ['nl_NL-', 'nl_'], en: ['en_US-', 'en_'], de: ['de_DE-', 'de_'], fr: ['fr_FR-', 'fr_'], es: ['es_ES-', 'es_'] };
 let lib = null, voiceIds = null, run = 0, audio = null, playing = false;
@@ -17,7 +17,7 @@ async function pickVoice(vits, lang) {
   return null;
 }
 
-/* sentences, and long unpunctuated stretches (auto captions) cut into short chunks */
+/* sentences, and long unpunctuated stretches cut into short chunks */
 function chunks(text) {
   const out = [];
   for (const s of text.match(/[^.!?]+[.!?]*\s*/g) || [text]) {
@@ -42,40 +42,57 @@ function play(blob, id) {
   });
 }
 
+async function speakPiper(id, text, lang, ui) {
+  const vits = await loadVits();
+  const voice = await pickVoice(vits, lang);
+  if (!voice) { playing = false; ui.error?.('No voice for this language yet.'); return; }
+  if (!(await vits.stored()).includes(voice)) {
+    await vits.download(voice, p => ui.progress?.(p.total ? p.loaded / p.total : 0));
+  }
+  if (id !== run) return;
+  const parts = chunks(text);
+  let next = vits.predict({ text: parts[0], voiceId: voice });
+  for (let i = 0; i < parts.length; i++) {
+    const wav = await next;
+    if (id !== run) return;
+    next = i + 1 < parts.length ? vits.predict({ text: parts[i + 1], voiceId: voice }) : null;
+    if (i === 0) ui.state?.('playing');
+    await play(wav, id);
+    if (id !== run) return;
+  }
+  playing = false;
+  ui.done?.();
+}
+
 window.TTS = {
   get active() { return playing; },
   async speak(text, lang, ui = {}) {
     this.stop();
     const id = ++run;
     playing = true;
+    if (hasNativeTts()) {
+      try {
+        await nativeSpeak(text, lang, () => { if (id === run) ui.state?.('playing'); });
+        if (id !== run) return;
+        playing = false;
+        ui.done?.();
+        return;
+      } catch (err) {
+        if (id !== run) return;
+        if (String(err.message) !== 'NO_VOICE') { playing = false; ui.error?.(`Voice error: ${err.message}`); return; }
+      }
+    }
     try {
-      const vits = await loadVits();
-      const voice = await pickVoice(vits, lang);
-      if (!voice) { playing = false; ui.error?.('No neural voice for this language yet.'); return; }
-      if (!(await vits.stored()).includes(voice)) {
-        await vits.download(voice, p => ui.progress?.(p.total ? p.loaded / p.total : 0));
-      }
-      if (id !== run) return;
-      const parts = chunks(text);
-      let next = vits.predict({ text: parts[0], voiceId: voice });
-      for (let i = 0; i < parts.length; i++) {
-        const wav = await next;
-        if (id !== run) return;
-        next = i + 1 < parts.length ? vits.predict({ text: parts[i + 1], voiceId: voice }) : null;
-        if (i === 0) ui.state?.('playing');
-        await play(wav, id);
-        if (id !== run) return;
-      }
-      playing = false;
-      ui.done?.();
+      await speakPiper(id, text, lang, ui);
     } catch (err) {
       lib = null;
-      if (id === run) { playing = false; ui.error?.('Could not load the voice. Check your connection.'); }
+      if (id === run) { playing = false; ui.error?.(`Voice failed: ${err?.message || err}`); }
     }
   },
   stop() {
     run++;
     playing = false;
     if (audio) { audio.pause(); audio = null; }
+    nativeStopSpeak();
   }
 };

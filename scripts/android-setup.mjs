@@ -22,6 +22,10 @@ fs.writeFileSync(`${javaDir}/LeafNative.java`, `package com.leaf.reader;
 import android.app.Activity;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
+import android.os.Bundle;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -31,16 +35,41 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.Iterator;
+import java.util.Locale;
+import java.util.Set;
 import org.json.JSONObject;
 
 public class LeafNative {
   private final Activity activity;
   private final WebView web;
   private NfcAdapter adapter;
+  private TextToSpeech tts;
+  private boolean ttsReady = false;
+  private String pendingId = null;
+  private String pendingText = null;
+  private String pendingLang = null;
 
   LeafNative(Activity activity, WebView web) {
     this.activity = activity;
     this.web = web;
+    tts = new TextToSpeech(activity.getApplicationContext(), new TextToSpeech.OnInitListener() {
+      public void onInit(int status) {
+        ttsReady = (status == TextToSpeech.SUCCESS);
+        if (ttsReady) {
+          tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+            public void onStart(String id) { js("window.__leafTtsStart(" + JSONObject.quote(id) + ")"); }
+            public void onDone(String id) { js("window.__leafTtsDone(" + JSONObject.quote(id) + ")"); }
+            public void onError(String id) { js("window.__leafTtsErr(" + JSONObject.quote(id) + ",'Voice engine error')"); }
+          });
+        }
+        if (pendingId != null) {
+          String i = pendingId, t = pendingText, l = pendingLang;
+          pendingId = null; pendingText = null; pendingLang = null;
+          if (ttsReady) { doSpeak(i, t, l); }
+          else { js("window.__leafTtsErr(" + JSONObject.quote(i) + ",'NO_VOICE')"); }
+        }
+      }
+    });
   }
 
   private void js(final String code) {
@@ -49,6 +78,7 @@ public class LeafNative {
     });
   }
 
+  /* ---------- NFC ---------- */
   @JavascriptInterface
   public void startNfc() {
     adapter = NfcAdapter.getDefaultAdapter(activity);
@@ -84,6 +114,52 @@ public class LeafNative {
     });
   }
 
+  /* ---------- Voice (Android text to speech, uses the best installed voice) ---------- */
+  @JavascriptInterface
+  public void speak(final String id, final String text, final String lang) {
+    activity.runOnUiThread(new Runnable() {
+      public void run() {
+        if (!ttsReady) { pendingId = id; pendingText = text; pendingLang = lang; return; }
+        doSpeak(id, text, lang);
+      }
+    });
+  }
+
+  private void doSpeak(String id, String text, String lang) {
+    try {
+      Locale loc = Locale.forLanguageTag(lang);
+      int r = tts.isLanguageAvailable(loc);
+      if (r < TextToSpeech.LANG_AVAILABLE) { js("window.__leafTtsErr(" + JSONObject.quote(id) + ",'NO_VOICE')"); return; }
+      tts.setLanguage(loc);
+      try {
+        Set<Voice> voices = tts.getVoices();
+        Voice best = null;
+        if (voices != null) {
+          for (Voice v : voices) {
+            if (!v.getLocale().getLanguage().equals(loc.getLanguage())) { continue; }
+            if (v.getFeatures() != null && v.getFeatures().contains("notInstalled")) { continue; }
+            if (best == null || v.getQuality() > best.getQuality()) { best = v; }
+          }
+        }
+        if (best != null) { tts.setVoice(best); }
+      } catch (Exception e) { /* keep default voice */ }
+      tts.setSpeechRate(0.95f);
+      tts.speak(text, TextToSpeech.QUEUE_FLUSH, new Bundle(), id);
+    } catch (Exception e) {
+      js("window.__leafTtsErr(" + JSONObject.quote(id) + "," + JSONObject.quote(String.valueOf(e)) + ")");
+    }
+  }
+
+  @JavascriptInterface
+  public void stopSpeak() {
+    activity.runOnUiThread(new Runnable() {
+      public void run() {
+        try { if (tts != null) { tts.stop(); } } catch (Exception e) { /* ignore */ }
+      }
+    });
+  }
+
+  /* ---------- HTTP (runs on the phone, no CORS) ---------- */
   @JavascriptInterface
   public void http(final String id, final String method, final String url, final String headersJson, final String body) {
     new Thread(new Runnable() {
@@ -139,5 +215,8 @@ const internet = '<uses-permission android:name="android.permission.INTERNET" />
 xml = xml.includes(internet)
   ? xml.replace(internet, `${internet}\n    ${add}`)
   : xml.replace('</manifest>', `    ${add}\n</manifest>`);
+if (!xml.includes('TTS_SERVICE')) {
+  xml = xml.replace('</manifest>', '    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n</manifest>');
+}
 fs.writeFileSync(manifestPath, xml);
 console.log('android setup done');
