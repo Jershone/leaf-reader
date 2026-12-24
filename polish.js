@@ -27,6 +27,7 @@ async function load(onStatus) {
 const strip = w => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 
 async function format(para) {
+  if (/^(?:---|[#>])/.test(para) || (para.match(/\p{L}/gu) || []).length < 10) return para;
   const words = para.split(/\s+/).map(w => strip(w).toLowerCase()).filter(Boolean);
   if (words.length < 6) return para;
   const out = [];

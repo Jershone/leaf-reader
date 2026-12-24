@@ -1,5 +1,5 @@
-/* Finds the book text (YouTube captions, no API key), checks that it is the whole book,
-   turns it into a structured ebook (chapters, paragraphs, sentences) and looks up the cover and author.
+/* Finds the book text (YouTube captions, no API key), checks that it is the whole book (and keeps looking when
+   it only finds a sample), turns it into a structured ebook and looks up the cover and author.
    Requests go out natively from the phone, so there is no CORS limit. */
 import { hasNative, nativeHttp } from './native.js';
 
@@ -116,8 +116,17 @@ function structure(cues, descCh) {
     const endsPunct = /[.!?\u2026]["\u201d')]?$/.test(text);
     if (endsPunct || gap >= (sparse ? 0.6 : 1.2) || sentWords >= 28) endSentence();
     if (gap >= 2.4 || (paraWords >= 90 && !sentence.length)) endPara();
+    /* a long silence in the middle of a chapter is a scene break */
+    if (gap >= 6 && next && ch) {
+      endPara();
+      if (ch.paras.length && ch.paras[ch.paras.length - 1] !== '---') ch.paras.push('---');
+    }
   }
   endPara();
+  for (const c of chapters) {
+    while (c.paras.length && c.paras[c.paras.length - 1] === '---') c.paras.pop();
+    while (c.paras.length && c.paras[0] === '---') c.paras.shift();
+  }
   return { chapters: chapters.filter(c => c.paras.length), sparse };
 }
 
@@ -209,17 +218,36 @@ function makeReport(words, expected, seconds, sample, parts) {
   };
 }
 
-async function findText(title, lang, expected) {
-  const q = lang === 'nl' ? `${title} luisterboek` : `${title} audiobook`;
-  const vids = (await search(q, lang)).filter(v => v.seconds > 300).slice(0, 6);
+const SUFFIX = {
+  nl: ['luisterboek', 'luisterboek volledig', 'audiobook'],
+  en: ['audiobook', 'full audiobook', 'unabridged audiobook'],
+  de: ['H\u00f6rbuch', 'H\u00f6rbuch komplett', 'audiobook'],
+  fr: ['livre audio', 'livre audio complet', 'audiobook'],
+  es: ['audiolibro', 'audiolibro completo', 'audiobook']
+};
+
+async function findText(title, lang, expected, onStatus) {
+  const suffixes = SUFFIX[lang] || SUFFIX.en;
+  const seen = new Set();
   const cands = [];
-  for (const v of vids) {
+  const isGood = c => !c.sample && (expected ? c.words >= expected * 0.6 : c.seconds >= 3000);
+
+  outer: for (let qi = 0; qi < suffixes.length; qi++) {
+    if (qi > 0) onStatus?.(`That was a sample or only part of it. Looking for the full book (${qi + 1} of ${suffixes.length})\u2026`);
+    let vids = [];
     try {
-      const c = await evaluate(v, lang);
-      if (!c) continue;
-      cands.push(c);
-      if (!c.sample && expected && c.words >= expected * 0.85) break;
-    } catch { /* next video */ }
+      vids = (await search(`${title} ${suffixes[qi]}`, lang)).filter(v => v.seconds > 300 && !seen.has(v.id));
+    } catch { continue; }
+    for (const v of vids.slice(0, 5)) {
+      seen.add(v.id);
+      try {
+        const c = await evaluate(v, lang);
+        if (!c) continue;
+        cands.push(c);
+        if (isGood(c) && (!expected || c.words >= expected * 0.85)) break outer;
+      } catch { /* next video */ }
+    }
+    if (cands.some(isGood)) break;
   }
   if (!cands.length) return null;
 
@@ -313,11 +341,11 @@ async function findMeta(title) {
   return meta;
 }
 
-export async function findBook(title, lang) {
+export async function findBook(title, lang, onStatus) {
   if (!hasNative()) throw new Error('NATIVE_ONLY');
   const meta = await findMeta(title);
   const expected = meta.pages ? meta.pages * 250 : 0;
-  const text = await findText(title, lang, expected);
+  const text = await findText(title, lang, expected, onStatus);
   const cover = meta.cover || (text ? `https://i.ytimg.com/vi/${text.videoId}/hqdefault.jpg` : '');
   return { cover, author: meta.author, ...(text || {}) };
 }

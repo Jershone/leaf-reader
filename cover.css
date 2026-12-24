@@ -30,3 +30,28 @@
 
 /* background text polish note in the reader header */
 .note{margin:2px 0 0;font-size:.72rem;letter-spacing:.04em;color:var(--vine);min-height:1em;text-align:center}
+
+/* text never leaves the page */
+.page{box-sizing:border-box;max-width:100%;overflow-x:hidden;overflow-y:auto}
+#r-text{max-width:100%;overflow-wrap:anywhere;word-break:break-word;hyphens:auto}
+#r-text *{max-width:100%;overflow-wrap:anywhere}
+
+/* markdown book layout */
+#r-text strong{font-weight:700;color:#f3e6cc}
+#r-text em{font-style:italic}
+#r-text .front em,#r-text .cv em{font-style:normal}
+#r-text blockquote{margin:0 0 .95em;padding:.2em 0 .2em 1em;border-left:2px solid var(--vine);color:var(--sand-dim)}
+#r-text p.lead::first-line{font-variant:small-caps;letter-spacing:.06em}
+.scene-break{text-align:center;margin:.4em 0 1.1em;letter-spacing:.6em;color:var(--sand-dim);font-size:.7rem}
+
+/* reading scenes */
+#scene{position:fixed;inset:0;width:100%;height:100%;z-index:-1;opacity:0;transition:opacity .9s ease;pointer-events:none}
+#scene.on{opacity:1}
+body.scene-on .ambient{opacity:0;transition:opacity .9s ease}
+body.scene-on .page{background:rgba(22,15,10,.58);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px)}
+.sheet{position:fixed;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom,0px) + 112px);z-index:45;padding:16px 14px 14px;border-radius:26px;
+  display:flex;flex-direction:column;align-items:center;gap:10px;opacity:0;transform:translateY(18px) scale(.97);pointer-events:none;
+  transition:opacity .35s ease,transform .5s var(--spring)}
+.sheet.show{opacity:1;transform:none;pointer-events:auto}
+.sheet small{letter-spacing:.2em;text-transform:uppercase;font-size:.68rem;color:var(--vine)}
+#scene-btn svg{width:22px;height:22px;stroke:var(--sand);fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}

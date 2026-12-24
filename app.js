@@ -1,5 +1,6 @@
 import { findBook } from './yt.js';
 import { hasNative, nfcStart } from './native.js';
+import { setScene, setSceneActive, getScene } from './scenes.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -60,7 +61,7 @@ const PROG = {
 
 /* ---------- router ---------- */
 const views = { home: $('#v-home'), start: $('#v-start'), add: $('#v-add'), read: $('#v-read') };
-const tabbar = $('#tabbar'), back = $('#back');
+const tabbar = $('#tabbar'), back = $('#back'), sheet = $('#scene-sheet');
 const order = ['home', 'start', 'add'];
 
 function go(name, arg) {
@@ -76,7 +77,9 @@ function route() {
   tabbar.classList.toggle('hide', !isHome);
   back.classList.toggle('show', !isHome);
   $('#progress').style.width = '0';
+  sheet.classList.remove('show');
   try {
+    setSceneActive(view === 'read');
     TTS.stop(); setPlay(false);
     if (isHome) { renderShelf(); setTab('home', false); }
     stopScan();
@@ -100,6 +103,20 @@ $$('#tabbar button').forEach(b => b.onclick = () => {
   if (name === 'home') return setTab('home');
   setTab(name);
   setTimeout(() => go(name), 320);
+});
+
+/* ---------- reading background ---------- */
+function markScene() { $$('#scene-chips .chip').forEach(c => c.classList.toggle('on', c.dataset.scene === getScene())); }
+$('#scene-btn').onclick = () => { buzz(); sheet.classList.toggle('show'); markScene(); };
+$('#scene-chips').onclick = e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  buzz();
+  setScene(c.dataset.scene);
+  markScene();
+  setTimeout(() => sheet.classList.remove('show'), 250);
+};
+document.addEventListener('pointerdown', e => {
+  if (sheet.classList.contains('show') && !e.target.closest('#scene-sheet, #scene-btn')) sheet.classList.remove('show');
 });
 
 /* ---------- covers ---------- */
@@ -274,7 +291,7 @@ $('#title-form').onsubmit = async e => {
   $('#paste-form').hidden = true;
   setBusy(true);
   try {
-    const j = await findBook(title, draft.lang);
+    const j = await findBook(title, draft.lang, m => { st.textContent = m; });
     draft.cover = j.cover || '';
     const prev = $('#cover-prev');
     if (j.cover) { prev.src = j.cover; prev.hidden = false; } else prev.hidden = true;
@@ -301,7 +318,7 @@ $('#paste-form').onsubmit = e => {
   e.preventDefault();
   const text = $('#f-text').value.trim();
   if (!text) return;
-  const paras = text.split(/\n{2,}/).map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const paras = text.split(/\n{2,}/).map(p => p.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
   saveAndOpen($('#f-title').value.trim(), { chapters: [{ title: '', paras }], cover: draft.cover });
 };
 
@@ -346,16 +363,57 @@ async function maybePolish() {
   polishId = null;
 }
 
-/* ---------- reader: front page, chapters, pages ---------- */
+/* ---------- reader: markdown layout, front page, chapters, pages ---------- */
 const wc = s => s.split(/\s+/).filter(Boolean).length;
+const isBreak = s => /^(?:---|\*\*\*|\* \* \*)$/.test(s.trim());
+
+function inline(parent, text) {
+  const re = /(\*\*[^*]+\*\*|\*[^*]+\*)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) parent.append(text.slice(last, m.index));
+    const s = m[0];
+    const el = document.createElement(s.startsWith('**') ? 'strong' : 'em');
+    el.textContent = s.replace(/^\*+|\*+$/g, '');
+    parent.append(el);
+    last = m.index + s.length;
+  }
+  if (last < text.length) parent.append(text.slice(last));
+}
+function block(text, lead) {
+  const t = text.trim();
+  if (isBreak(t)) {
+    const e = document.createElement('div');
+    e.className = 'scene-break';
+    e.textContent = '\u2022 \u2022 \u2022';
+    return e;
+  }
+  const h = t.match(/^(#{1,3})\s+(.*)$/);
+  if (h) {
+    const e = document.createElement(h[1].length === 1 ? 'h3' : 'h4');
+    e.className = 'chap';
+    inline(e, h[2]);
+    return e;
+  }
+  if (t.startsWith('> ')) {
+    const e = document.createElement('blockquote');
+    inline(e, t.slice(2));
+    return e;
+  }
+  const p = document.createElement('p');
+  if (lead) p.className = 'lead';
+  inline(p, t);
+  return p;
+}
+const plain = s => s.replace(/^#{1,3}\s+/, '').replace(/^>\s+/, '').replace(/\*+/g, '');
 
 function chunkWords(x, n) {
   const w = x.split(/\s+/), o = [];
   for (let i = 0; i < w.length; i += n) o.push(w.slice(i, i + n).join(' '));
   return o;
 }
-function splitPara(p, max = 80) {
-  if (wc(p) <= max) return [p];
+function splitPara(p, max = 70) {
+  if (wc(p) <= max || isBreak(p)) return [p];
   const sents = p.match(/[^.!?]+[.!?]+["\u201d')]*\s*|[^.!?]+$/g) || [p];
   const out = [];
   let cur = '';
@@ -374,12 +432,14 @@ function buildPages(b) {
     let cur = [], words = 0, first = true;
     const push = () => {
       if (!cur.length && !(first && ch.title)) return;
+      while (cur.length && isBreak(cur[cur.length - 1])) cur.pop();
       out.push({ type: 'text', chap: ch.title, title: first ? ch.title : '', paras: cur });
       cur = []; words = 0; first = false;
     };
     for (const bl of blocks) {
       const n = wc(bl);
-      if (cur.length && words + n > 95) push();
+      if (cur.length && words + n > 80) push();
+      if (!cur.length && isBreak(bl)) continue;
       cur.push(bl); words += n;
     }
     push();
@@ -388,7 +448,8 @@ function buildPages(b) {
 }
 function pageSpeech(p) {
   if (p.type === 'front') return `${book.title}.${book.author ? ` ${book.author}.` : ''}`;
-  return `${p.title ? `${p.title}. ` : ''}${p.paras.join(' ')}`;
+  const body = p.paras.filter(x => !isBreak(x)).map(plain).join(' ');
+  return `${p.title ? `${plain(p.title)}. ` : ''}${body}`;
 }
 
 function reportLine(r) {
@@ -417,7 +478,7 @@ function openBook(id) {
 }
 function counter() {
   const p = pages[idx];
-  $('#r-count').textContent = p.type === 'front' ? 'Front page' : `${p.chap ? `${p.chap} \u00b7 ` : ''}${idx} of ${pages.length - 1}`;
+  $('#r-count').textContent = p.type === 'front' ? 'Front page' : `${p.chap ? `${plain(p.chap)} \u00b7 ` : ''}${idx} of ${pages.length - 1}`;
 }
 
 function aiControls() {
@@ -487,8 +548,8 @@ function draw() {
     f.append(aiControls());
     textEl.append(f);
   } else {
-    if (p.title) { const h = document.createElement('h4'); h.className = 'chap'; h.textContent = p.title; textEl.append(h); }
-    p.paras.forEach(t => { const e = document.createElement('p'); e.textContent = t; textEl.append(e); });
+    if (p.title) { const h = document.createElement('h4'); h.className = 'chap'; inline(h, plain(p.title)); textEl.append(h); }
+    p.paras.forEach((t, i) => textEl.append(block(t, !!p.title && i === 0)));
   }
   $('#r-title').textContent = idx === 0 ? '' : book.title;
   page.scrollTop = 0;
@@ -545,6 +606,7 @@ $('#play').onclick = () => {
   TTS.speak(pageSpeech(pages[idx]), book.lang, {
     progress: p => { $('#r-count').textContent = `Downloading voice ${Math.round(p * 100)}%`; },
     state: s => { if (s === 'playing') counter(); },
+    note: m => { $('#r-note').textContent = m; },
     error: m => { $('#r-count').textContent = m; setPlay(false); },
     done: () => { setPlay(false); counter(); }
   });
