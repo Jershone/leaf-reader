@@ -253,13 +253,13 @@ $('#chips').onclick = e => {
   $$('#chips .chip').forEach(x => x.classList.toggle('on', x === c));
 };
 
-function saveAndOpen(title, data) {
+function saveAndOpen(title, data, delay = 900) {
   DB.put({
     id: draft.id, title, lang: draft.lang, cover: data.cover || draft.cover || '',
-    author: data.author || '', chapters: data.chapters, videoId: data.videoId || ''
+    author: data.author || '', chapters: data.chapters, videoId: data.videoId || '', report: data.report || null
   });
   buzz(25);
-  setTimeout(() => go('read', draft.id), 900);
+  setTimeout(() => go('read', draft.id), delay);
 }
 
 $('#title-form').onsubmit = async e => {
@@ -276,8 +276,12 @@ $('#title-form').onsubmit = async e => {
     const prev = $('#cover-prev');
     if (j.cover) { prev.src = j.cover; prev.hidden = false; } else prev.hidden = true;
     if (j.chapters) {
-      st.textContent = `Found: ${j.videoTitle}`;
-      saveAndOpen(title, j);
+      const r = j.report;
+      const weak = r && (r.verdict === 'sample' || r.verdict === 'partial');
+      st.textContent = weak
+        ? `Only found part of it${r.coverage !== null ? ` (about ${r.coverage}%)` : ''}. Saved anyway.`
+        : `Found: ${j.videoTitle}`;
+      saveAndOpen(title, j, weak ? 2200 : 900);
       return;
     }
     st.textContent = 'No captions found for that one. Paste the text instead.';
@@ -343,6 +347,20 @@ function pageSpeech(p) {
   return `${p.title ? `${p.title}. ` : ''}${p.paras.join(' ')}`;
 }
 
+function reportLine(r) {
+  if (!r) return null;
+  const pct = r.coverage !== null && r.coverage !== undefined ? ` (about ${r.coverage}%)` : '';
+  const map = {
+    complete: ['ok', `Complete book${pct}`],
+    likely: ['ok', 'Looks complete'],
+    mostly: ['warn', `Most of the book${pct}`],
+    partial: ['warn', `Only part of the book${pct}`],
+    sample: ['bad', 'This looks like a sample'],
+    unknown: ['warn', 'Could not check completeness']
+  };
+  return map[r.verdict] || map.unknown;
+}
+
 function openBook(id) {
   book = DB.get(id);
   if (!book || !(book.chapters?.length || book.text)) return go('home');
@@ -355,6 +373,41 @@ function counter() {
   const p = pages[idx];
   $('#r-count').textContent = p.type === 'front' ? 'Front page' : `${p.chap ? `${p.chap} \u00b7 ` : ''}${idx} of ${pages.length - 1}`;
 }
+
+function aiControls() {
+  const wrap = document.createElement('div');
+  wrap.className = 'front-ai';
+  wrap.style.cssText = 'display:flex;flex-direction:column;align-items:center;gap:6px';
+  if (book.ai) {
+    const a = document.createElement('em');
+    a.textContent = `AI check: ${book.ai}`;
+    wrap.append(a);
+    return wrap;
+  }
+  if (!hasNative()) return wrap;
+  const btn = document.createElement('button');
+  btn.className = 'aibtn';
+  btn.textContent = 'AI check';
+  const hint = document.createElement('span');
+  hint.className = 'aihint';
+  hint.textContent = 'Downloads about 400 MB once. Use Wi-Fi.';
+  btn.onclick = async () => {
+    btn.disabled = true;
+    hint.textContent = 'Starting\u2026';
+    try {
+      const { aiVerdict } = await import('./ai.js');
+      book.ai = await aiVerdict(book, msg => { hint.textContent = msg; });
+      DB.put(book);
+      if (pages[idx] && pages[idx].type === 'front') draw();
+    } catch (err) {
+      hint.textContent = `AI check failed: ${err?.message || err}`;
+      btn.disabled = false;
+    }
+  };
+  wrap.append(btn, hint);
+  return wrap;
+}
+
 function draw() {
   const p = pages[idx];
   textEl.replaceChildren();
@@ -372,6 +425,19 @@ function draw() {
     const m = document.createElement('em');
     m.textContent = `${pages.length - 1} pages${chapterCount > 1 ? ` \u00b7 ${chapterCount} chapters` : ''}`;
     f.append(m);
+    const rep = reportLine(book.report);
+    if (rep) {
+      const r = document.createElement('span');
+      r.className = `report ${rep[0]}`;
+      r.textContent = rep[1] + (book.report.parts > 1 ? ` \u00b7 ${book.report.parts} parts` : '');
+      f.append(r);
+      if (book.report.captionGap) {
+        const g = document.createElement('em');
+        g.textContent = 'The captions skip some of the audio.';
+        f.append(g);
+      }
+    }
+    f.append(aiControls());
     textEl.append(f);
   } else {
     if (p.title) { const h = document.createElement('h4'); h.className = 'chap'; h.textContent = p.title; textEl.append(h); }
@@ -403,7 +469,10 @@ function snapBack() { page.classList.remove('drag'); page.classList.add('snap');
 $('#next').onclick = () => change(1, 'fade');
 
 /* drag to turn with a book-style fold */
-page.addEventListener('pointerdown', e => { sx = e.clientX; page.classList.add('drag'); page.setPointerCapture(e.pointerId); });
+page.addEventListener('pointerdown', e => {
+  if (e.target.closest('button')) return;
+  sx = e.clientX; page.classList.add('drag'); page.setPointerCapture(e.pointerId);
+});
 page.addEventListener('pointermove', e => {
   if (sx === null) return;
   const dx = e.clientX - sx, w = page.offsetWidth;

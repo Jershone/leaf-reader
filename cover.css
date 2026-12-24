@@ -18,3 +18,12 @@
 .chip.on{background:var(--vine-soft);border-color:rgba(160,190,140,.5);color:var(--sand)}
 .manual button:disabled{opacity:.5}
 @keyframes rise{from{opacity:0;transform:translateY(14px) scale(.92)}to{opacity:1;transform:none}}
+
+/* completeness report and AI check on the front page */
+.report{display:inline-block;padding:6px 14px;border-radius:999px;border:1px solid var(--line);font-size:.8rem;letter-spacing:.02em}
+.report.ok{color:var(--vine);border-color:rgba(160,190,140,.45)}
+.report.warn{color:#e0b872;border-color:rgba(224,184,114,.45)}
+.report.bad{color:#e69a82;border-color:rgba(230,154,130,.5)}
+.front .aibtn{margin-top:6px;height:38px;padding:0 18px;border-radius:999px;border:1px solid var(--line);color:var(--sand);font-size:.85rem}
+.front .aibtn:disabled{opacity:.5}
+.front .aihint{font-size:.72rem;color:var(--sand-dim)}

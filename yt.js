@@ -1,5 +1,5 @@
-/* Finds the book text (YouTube captions, no API key), turns it into a structured ebook
-   (chapters, paragraphs, sentences) and looks up the cover and author.
+/* Finds the book text (YouTube captions, no API key), checks that it is the whole book,
+   turns it into a structured ebook (chapters, paragraphs, sentences) and looks up the cover and author.
    Requests go out natively from the phone, so there is no CORS limit. */
 import { hasNative, nativeHttp } from './native.js';
 
@@ -134,7 +134,12 @@ async function search(query, lang) {
     for (const it of s.itemSectionRenderer?.contents || []) {
       const v = it.videoRenderer;
       if (v?.videoId) {
-        videos.push({ id: v.videoId, title: v.title?.runs?.[0]?.text || '', seconds: toSeconds(v.lengthText?.simpleText) });
+        videos.push({
+          id: v.videoId,
+          title: v.title?.runs?.[0]?.text || '',
+          channel: v.ownerText?.runs?.[0]?.text || '',
+          seconds: toSeconds(v.lengthText?.simpleText)
+        });
       }
     }
   }
@@ -163,32 +168,94 @@ async function videoInfo(id) {
   return null;
 }
 
-async function bookFromVideo(id, lang) {
-  const info = await videoInfo(id);
+/* ---------- is it the whole book? ---------- */
+const SAMPLE_RE = /\b(sample|preview|fragment|proefles|proeflui?ster\w*|luistersample|uittreksel|excerpt|trailer|teaser|inkijkexemplaar|free sample|eerste hoofdstuk|first chapter)\b/i;
+const partNo = title => {
+  const m = (title || '').match(/(?:deel|part|teil|partie|parte|episode|aflevering|hoofdstuk|chapter)\s*(\d{1,3})/i);
+  return m ? Number(m[1]) : null;
+};
+
+async function evaluate(v, lang) {
+  const info = await videoInfo(v.id);
   if (!info) return null;
   const track = info.tracks.find(t => t.languageCode === lang && t.kind !== 'asr')
     || info.tracks.find(t => t.languageCode?.startsWith(lang))
     || info.tracks[0];
   if (!track?.baseUrl) return null;
   const cues = cleanCues(parseCues(await http('GET', track.baseUrl)));
-  if (cues.reduce((n, c) => n + wc(c.text), 0) < 200) return null;
+  const words = cues.reduce((n, c) => n + wc(c.text), 0);
+  if (words < 200) return null;
   const chapters = structure(cues, descChapters(info.desc));
-  return chapters.length ? chapters : null;
+  if (!chapters.length) return null;
+  return {
+    id: v.id, title: v.title, channel: v.channel, seconds: v.seconds, chapters, words,
+    sample: SAMPLE_RE.test(`${v.title} ${info.desc.slice(0, 400)}`), part: partNo(v.title)
+  };
 }
 
-async function findText(title, lang) {
+function makeReport(words, expected, seconds, sample, parts) {
+  const coverage = expected ? Math.min(1, words / expected) : null;
+  const spoken = seconds ? (seconds / 60) * 140 : 0;
+  let verdict = 'unknown';
+  if (sample) verdict = 'sample';
+  else if (coverage !== null) verdict = coverage >= 0.75 ? 'complete' : coverage >= 0.45 ? 'mostly' : 'partial';
+  else if (seconds && seconds < 1500) verdict = 'sample';
+  else if (seconds) verdict = 'likely';
+  return {
+    verdict, words, expected: expected || 0, parts,
+    coverage: coverage === null ? null : Math.round(coverage * 100),
+    minutes: Math.round(seconds / 60),
+    captionGap: !!spoken && words < spoken * 0.5
+  };
+}
+
+async function findText(title, lang, expected) {
   const q = lang === 'nl' ? `${title} luisterboek` : `${title} audiobook`;
-  const vids = (await search(q, lang)).filter(v => v.seconds > 300).slice(0, 5);
+  const vids = (await search(q, lang)).filter(v => v.seconds > 300).slice(0, 6);
+  const cands = [];
   for (const v of vids) {
     try {
-      const chapters = await bookFromVideo(v.id, lang);
-      if (chapters) return { chapters, videoId: v.id, videoTitle: v.title };
+      const c = await evaluate(v, lang);
+      if (!c) continue;
+      cands.push(c);
+      if (!c.sample && expected && c.words >= expected * 0.85) break;
     } catch { /* next video */ }
   }
-  return null;
+  if (!cands.length) return null;
+
+  const rank = c => c.words * (c.sample ? 0.3 : 1);
+  const best = [...cands].sort((a, b) => rank(b) - rank(a))[0];
+  let chosen = [best];
+
+  /* a book uploaded in several parts: join the parts from the same channel in order */
+  const byPart = new Map();
+  for (const c of cands) {
+    if (c.part !== null && !c.sample && c.channel === best.channel && !byPart.has(c.part)) byPart.set(c.part, c);
+  }
+  if (byPart.size >= 2) {
+    const parts = [...byPart.values()].sort((a, b) => a.part - b.part);
+    if (parts.reduce((n, c) => n + c.words, 0) > best.words * 1.3) chosen = parts;
+  }
+
+  const chapters = chosen.length === 1
+    ? best.chapters
+    : chosen.flatMap(c => {
+        const ch = c.chapters.map(x => ({ ...x }));
+        if (!ch[0].title) ch[0].title = `Part ${c.part}`;
+        return ch;
+      });
+  const words = chosen.reduce((n, c) => n + c.words, 0);
+  const seconds = chosen.reduce((n, c) => n + c.seconds, 0);
+  const sample = chosen.every(c => c.sample);
+  return {
+    chapters,
+    videoId: chosen[0].id,
+    videoTitle: chosen.length > 1 ? `${chosen.length} parts` : best.title,
+    report: makeReport(words, expected, seconds, sample, chosen.length)
+  };
 }
 
-/* ---------- cover and author ---------- */
+/* ---------- cover, author, length of the printed book ---------- */
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
 function score(query, candidate) {
   const q = norm(query), c = new Set(norm(candidate));
@@ -212,6 +279,7 @@ async function googleBooks(title) {
     return {
       title: `${v.title || ''} ${v.subtitle || ''}`,
       author: (v.authors || []).join(', '),
+      pages: v.pageCount || 0,
       cover: link.replace('http://', 'https://').replace('&edge=curl', '').replace('zoom=1', 'zoom=2')
     };
   });
@@ -219,24 +287,25 @@ async function googleBooks(title) {
 }
 
 async function openLibrary(title) {
-  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(title)}&limit=10&fields=title,author_name,cover_i`;
+  const url = `https://openlibrary.org/search.json?q=${encodeURIComponent(title)}&limit=10&fields=title,author_name,cover_i,number_of_pages_median`;
   const j = JSON.parse(await http('GET', url));
   const items = (j.docs || []).map(d => ({
     title: d.title || '',
     author: (d.author_name || [])[0] || '',
+    pages: d.number_of_pages_median || 0,
     cover: d.cover_i ? `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg` : ''
   }));
   return bestOf(title, items);
 }
 
 async function findMeta(title) {
-  let meta = { cover: '', author: '' };
+  let meta = { cover: '', author: '', pages: 0 };
   for (const source of [googleBooks, openLibrary]) {
     try {
       const r = await source(title);
       if (r) {
-        meta = { cover: meta.cover || r.cover, author: meta.author || r.author };
-        if (meta.cover && meta.author) break;
+        meta = { cover: meta.cover || r.cover, author: meta.author || r.author, pages: meta.pages || r.pages };
+        if (meta.cover && meta.author && meta.pages) break;
       }
     } catch { /* try the next source */ }
   }
@@ -245,7 +314,9 @@ async function findMeta(title) {
 
 export async function findBook(title, lang) {
   if (!hasNative()) throw new Error('NATIVE_ONLY');
-  const [meta, text] = await Promise.all([findMeta(title), findText(title, lang)]);
+  const meta = await findMeta(title);
+  const expected = meta.pages ? meta.pages * 250 : 0;
+  const text = await findText(title, lang, expected);
   const cover = meta.cover || (text ? `https://i.ytimg.com/vi/${text.videoId}/hqdefault.jpg` : '');
   return { cover, author: meta.author, ...(text || {}) };
 }
