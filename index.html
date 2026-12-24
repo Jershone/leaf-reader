@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a130f">
+<title>Leaf</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="cover.css">
+</head>
+<body>
+<div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="progress" id="progress"></div>
+
+<button class="back glass" id="back" aria-label="Back">
+  <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+</button>
+
+<main id="app">
+  <section class="view" id="v-home">
+    <header class="hero">
+      <p class="eyebrow">Your library</p>
+      <h1>Good to see you.</h1>
+    </header>
+    <div class="shelf" id="shelf"></div>
+  </section>
+
+  <section class="view center" id="v-start">
+    <div class="orb"><span></span><span></span><span></span>
+      <svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 7-7M8 12a4 4 0 0 1 4-4M12 12h.01M19 12a7 7 0 0 1-7 7M16 12a4 4 0 0 1-4 4"/></svg>
+    </div>
+    <h2>Tap your book</h2>
+    <p class="muted" id="start-hint">Hold the back of your phone to the tag.</p>
+    <form class="manual glass" id="manual">
+      <input id="manual-id" placeholder="or type a tag number" autocomplete="off" inputmode="text">
+      <button type="submit" aria-label="Open"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+    </form>
+  </section>
+
+  <section class="view" id="v-add">
+    <header class="hero">
+      <p class="eyebrow">New book</p>
+      <h1>Add to library</h1>
+    </header>
+    <form class="form glass" id="form">
+      <img class="cover-prev" id="cover-prev" alt="Book cover" hidden>
+      <label>Tag number<input id="f-id" required autocomplete="off"></label>
+      <label>Title<input id="f-title" required autocomplete="off"></label>
+      <label>Language
+        <select id="f-lang"><option value="nl">Nederlands</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select>
+      </label>
+      <button type="button" class="ghost find" id="find">Find book on YouTube</button>
+      <p class="status" id="find-status"></p>
+      <label>Text <small>filled in automatically, or paste your own</small><textarea id="f-text" rows="5" required></textarea></label>
+      <div class="row">
+        <button type="button" class="ghost" id="scan-btn">Scan tag</button>
+        <button type="submit" class="pill">Save book</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="view reader" id="v-read">
+    <header class="r-head">
+      <img class="r-cover" id="r-cover" alt="" hidden>
+      <h2 id="r-title"></h2>
+      <p class="muted" id="r-count"></p>
+    </header>
+    <div class="stage" id="stage">
+      <article class="page glass" id="page"><p id="r-text"></p></article>
+    </div>
+    <div class="r-controls">
+      <button class="round glass" id="play" aria-label="Play or pause">
+        <svg viewBox="0 0 24 24" id="i-play"><path d="M8 5l11 7-11 7z"/></svg>
+        <svg viewBox="0 0 24 24" id="i-pause" hidden><path d="M8 5v14M16 5v14"/></svg>
+      </button>
+      <button class="pill wide" id="next">Next page</button>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar glass" id="tabbar" style="--i:0">
+  <span class="hl"></span>
+  <button data-go="home" class="on" aria-label="Home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></button>
+  <button data-go="start" aria-label="Start"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 7-7M8 12a4 4 0 0 1 4-4M12 12h.01M19 12a7 7 0 0 1-7 7M16 12a4 4 0 0 1-4 4"/></svg></button>
+  <button data-go="add" aria-label="Add book"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+</nav>
+
+<script type="module" src="tts.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

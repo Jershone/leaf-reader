@@ -1,0 +1,6 @@
+{
+  "appId": "com.leaf.reader",
+  "appName": "Leaf",
+  "webDir": "www",
+  "server": { "androidScheme": "https" }
+}
