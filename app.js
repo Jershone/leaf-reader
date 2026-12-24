@@ -32,7 +32,7 @@ function route() {
   if (isHome) { renderShelf(); setTab('home', false); }
   stopScan();
   if (view === 'start') startScan();
-  if (view === 'add') $('#f-id').value = decodeURIComponent(arg || $('#f-id').value || '');
+  if (view === 'add') startAdd(decodeURIComponent(arg || ''));
   if (view === 'read') openBook(decodeURIComponent(arg || ''));
 }
 window.addEventListener('hashchange', route);
@@ -101,6 +101,9 @@ function nfcMessage(err) {
 }
 
 let stopNfc = null;
+function stopScan() { if (stopNfc) { stopNfc(); stopNfc = null; } }
+
+/* Start: tap a book to open it (unknown tags go to Add) */
 async function startScan() {
   const hint = $('#start-hint');
   try {
@@ -108,55 +111,96 @@ async function startScan() {
     hint.textContent = 'Ready. Hold the back of your phone to the tag.';
   } catch (err) { hint.textContent = nfcMessage(err); }
 }
-function stopScan() { if (stopNfc) { stopNfc(); stopNfc = null; } }
 function handleTag(id) {
   if (!id) { $('#start-hint').textContent = 'That tag has no number. Type it below.'; return; }
   buzz(20);
   go(DB.get(id) ? 'read' : 'add', id);
 }
 $('#manual').onsubmit = e => { e.preventDefault(); const v = $('#manual-id').value.trim(); if (v) handleTag(v); };
-$('#scan-btn').onclick = async () => {
+
+/* ---------- Add: scan, type the title, done ---------- */
+let draft = { id: '', lang: 'nl', cover: '' };
+
+function showAddStep(step) {
+  $('#add-scan').hidden = step !== 'scan';
+  $('#add-name').hidden = step !== 'name';
+}
+function resetAdd() {
+  draft = { id: '', lang: 'nl', cover: '' };
+  $('#f-title').value = ''; $('#f-text').value = '';
+  $('#find-status').textContent = '';
+  $('#cover-prev').hidden = true; $('#paste-form').hidden = true;
+  $('#add-hint').textContent = 'Hold the back of your phone to the tag.';
+  $$('#chips .chip').forEach(c => c.classList.toggle('on', c.dataset.lang === 'nl'));
+  setBusy(false);
+}
+function setBusy(on) { $('#find').disabled = on; $('#f-title').disabled = on; }
+
+async function startAdd(prefId) {
+  resetAdd();
+  if (prefId) return nameStep(prefId);
+  showAddStep('scan');
+  const hint = $('#add-hint');
   try {
-    let stop = null;
-    stop = await nfcListen(id => { $('#f-id').value = id; buzz(20); if (stop) stop(); }, () => {});
-  } catch (err) { alert(nfcMessage(err)); }
+    stopNfc = await nfcListen(nameStep, () => { hint.textContent = 'Could not read that tag. Try again or type the number.'; });
+    hint.textContent = 'Ready. Hold the back of your phone to the tag.';
+  } catch (err) { hint.textContent = nfcMessage(err); }
+}
+function nameStep(id) {
+  if (!id) { $('#add-hint').textContent = 'That tag has no number. Type it below.'; return; }
+  if (DB.get(id)) { buzz(20); return go('read', id); }
+  stopScan(); buzz(20);
+  draft.id = id;
+  $('#add-id').textContent = `Tag ${id}`;
+  showAddStep('name');
+  setTimeout(() => $('#f-title').focus(), 250);
+}
+$('#manual-add').onsubmit = e => { e.preventDefault(); const v = $('#manual-add-id').value.trim(); if (v) nameStep(v); };
+
+$('#chips').onclick = e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  draft.lang = c.dataset.lang; buzz();
+  $$('#chips .chip').forEach(x => x.classList.toggle('on', x === c));
 };
 
-/* ---------- add book: text + cover from YouTube and Open Library ---------- */
-let found = { cover: '', videoId: '' };
+function saveAndOpen(title, text, extra = {}) {
+  DB.put({ id: draft.id, title, lang: draft.lang, text, cover: draft.cover, videoId: extra.videoId || '' });
+  buzz(25);
+  setTimeout(() => go('read', draft.id), 900);
+}
 
-$('#find').onclick = async () => {
+$('#title-form').onsubmit = async e => {
+  e.preventDefault();
   const title = $('#f-title').value.trim();
-  const st = $('#find-status'), btn = $('#find');
-  if (!title) { st.textContent = 'Type the title first.'; return; }
+  if (!title) return;
+  const st = $('#find-status');
   st.textContent = 'Searching YouTube\u2026';
-  btn.disabled = true;
+  $('#paste-form').hidden = true;
+  setBusy(true);
   try {
-    const j = await findBook(title, $('#f-lang').value);
-    found = { cover: j.cover || '', videoId: j.videoId || '' };
+    const j = await findBook(title, draft.lang);
+    draft.cover = j.cover || '';
     const prev = $('#cover-prev');
     if (j.cover) { prev.src = j.cover; prev.hidden = false; } else prev.hidden = true;
-    if (j.text) { $('#f-text').value = j.text; st.textContent = `Found: ${j.videoTitle}`; }
-    else st.textContent = 'No captions found for that title. Paste the text instead.';
-    buzz(15);
+    if (j.text) {
+      st.textContent = `Found: ${j.videoTitle}`;
+      saveAndOpen(title, j.text, { videoId: j.videoId });
+      return;
+    }
+    st.textContent = 'No captions found for that one. Paste the text instead.';
+    $('#paste-form').hidden = false;
   } catch (err) {
     st.textContent = err.message === 'NATIVE_ONLY'
       ? 'Finding the text works in the Leaf Android app only.'
       : `Something went wrong (${err.message}).`;
   }
-  btn.disabled = false;
+  setBusy(false);
 };
 
-$('#form').onsubmit = e => {
+$('#paste-form').onsubmit = e => {
   e.preventDefault();
-  DB.put({
-    id: $('#f-id').value.trim(), title: $('#f-title').value.trim(), lang: $('#f-lang').value,
-    text: $('#f-text').value.trim(), cover: found.cover, videoId: found.videoId
-  });
-  e.target.reset();
-  found = { cover: '', videoId: '' };
-  $('#cover-prev').hidden = true; $('#find-status').textContent = '';
-  buzz(15); go('home');
+  const text = $('#f-text').value.trim();
+  if (text) saveAndOpen($('#f-title').value.trim(), text);
 };
 
 /* ---------- reader ---------- */

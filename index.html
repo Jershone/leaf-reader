@@ -37,26 +37,40 @@
     </form>
   </section>
 
-  <section class="view" id="v-add">
-    <header class="hero">
-      <p class="eyebrow">New book</p>
-      <h1>Add to library</h1>
-    </header>
-    <form class="form glass" id="form">
-      <img class="cover-prev" id="cover-prev" alt="Book cover" hidden>
-      <label>Tag number<input id="f-id" required autocomplete="off"></label>
-      <label>Title<input id="f-title" required autocomplete="off"></label>
-      <label>Language
-        <select id="f-lang"><option value="nl">Nederlands</option><option value="en">English</option><option value="de">Deutsch</option><option value="fr">Français</option><option value="es">Español</option></select>
-      </label>
-      <button type="button" class="ghost find" id="find">Find book on YouTube</button>
-      <p class="status" id="find-status"></p>
-      <label>Text <small>filled in automatically, or paste your own</small><textarea id="f-text" rows="5" required></textarea></label>
-      <div class="row">
-        <button type="button" class="ghost" id="scan-btn">Scan tag</button>
-        <button type="submit" class="pill">Save book</button>
+  <section class="view center" id="v-add">
+    <div class="stack" id="add-scan">
+      <div class="orb"><span></span><span></span><span></span>
+        <svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 7-7M8 12a4 4 0 0 1 4-4M12 12h.01M19 12a7 7 0 0 1-7 7M16 12a4 4 0 0 1-4 4"/></svg>
       </div>
-    </form>
+      <h2>Scan the new book</h2>
+      <p class="muted" id="add-hint">Hold the back of your phone to the tag.</p>
+      <form class="manual glass" id="manual-add">
+        <input id="manual-add-id" placeholder="or type a tag number" autocomplete="off" inputmode="text">
+        <button type="submit" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </form>
+    </div>
+
+    <div class="stack" id="add-name" hidden>
+      <img class="cover-prev" id="cover-prev" alt="Book cover" hidden>
+      <p class="eyebrow" id="add-id"></p>
+      <h2>What is it called?</h2>
+      <form class="manual glass" id="title-form">
+        <input id="f-title" placeholder="Title" autocomplete="off" enterkeyhint="go" required>
+        <button type="submit" id="find" aria-label="Find the book"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+      </form>
+      <div class="chips" id="chips">
+        <button type="button" class="chip on" data-lang="nl">NL</button>
+        <button type="button" class="chip" data-lang="en">EN</button>
+        <button type="button" class="chip" data-lang="de">DE</button>
+        <button type="button" class="chip" data-lang="fr">FR</button>
+        <button type="button" class="chip" data-lang="es">ES</button>
+      </div>
+      <p class="status" id="find-status"></p>
+      <form class="form glass paste" id="paste-form" hidden>
+        <textarea id="f-text" rows="5" placeholder="Paste the text here" required></textarea>
+        <button type="submit" class="ghost">Use this text</button>
+      </form>
+    </div>
   </section>
 
   <section class="view reader" id="v-read">

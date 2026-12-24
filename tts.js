@@ -15,6 +15,22 @@ async function pickVoice(lang) {
   return null;
 }
 
+/* sentences, and long unpunctuated stretches (auto captions) cut into short chunks */
+function chunks(text) {
+  const out = [];
+  for (const s of text.match(/[^.!?]+[.!?]*\s*/g) || [text]) {
+    let rest = s.trim();
+    while (rest.length > 200) {
+      let i = rest.lastIndexOf(' ', 160);
+      if (i < 60) i = 160;
+      out.push(rest.slice(0, i));
+      rest = rest.slice(i).trim();
+    }
+    if (rest) out.push(rest);
+  }
+  return out.length ? out : [text];
+}
+
 function play(blob, id) {
   return new Promise(resolve => {
     audio = new Audio(URL.createObjectURL(blob));
@@ -37,7 +53,7 @@ window.TTS = {
         await vits.download(voice, p => ui.progress?.(p.total ? p.loaded / p.total : 0));
       }
       if (id !== run) return;
-      const parts = text.match(/[^.!?]+[.!?]*\s*/g) || [text];
+      const parts = chunks(text);
       let next = vits.predict({ text: parts[0], voiceId: voice });
       for (let i = 0; i < parts.length; i++) {
         const wav = await next;

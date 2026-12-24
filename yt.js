@@ -36,6 +36,19 @@ function parseCaptions(xml) {
   return out;
 }
 
+/* Remove the fluff: sound tags, music notes, speaker marks, channel promo lines, repeats. */
+const FLUFF = /subscribe|abonneer|duimpje|notificatie|notification|bel(?:-| )?icoon|bell icon|sponsor|patreon|link in (?:the |de )?(?:description|beschrijving)|thanks for (?:watching|listening)|(?:bedankt|dank) voor het (?:kijken|luisteren)|welkom (?:terug )?(?:bij|op) (?:mijn|ons|het) kanaal|welcome back to (?:my|the) channel/i;
+
+function cleanLines(lines) {
+  const out = [];
+  for (const raw of lines) {
+    const l = raw.replace(/\[[^\]]*\]/g, ' ').replace(/[\u266a\u266b]+/g, ' ').replace(/^>>\s*/, '').replace(/\s+/g, ' ').trim();
+    if (!l || FLUFF.test(l) || l === out[out.length - 1]) continue;
+    out.push(l);
+  }
+  return out;
+}
+
 async function search(query, lang) {
   const body = {
     context: { client: { clientName: 'WEB', clientVersion: '2.20250101.00.00', hl: lang, gl: 'NL' } },
@@ -84,7 +97,7 @@ async function captionsFor(id, lang) {
     || tracks.find(t => t.languageCode?.startsWith(lang))
     || tracks[0];
   if (!track?.baseUrl) return null;
-  const lines = parseCaptions(await http('GET', track.baseUrl));
+  const lines = cleanLines(parseCaptions(await http('GET', track.baseUrl)));
   return lines.length ? lines.join(' ') : null;
 }
 
