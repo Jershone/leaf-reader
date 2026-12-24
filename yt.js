@@ -1,19 +1,16 @@
 /* Finds the book text (YouTube captions, no API key) and the cover (Open Library).
    Inside the Android app, requests go out natively from the phone, so there is no CORS
    limit and YouTube sees a normal home or mobile connection. */
+import { hasNative, nativeHttp } from './native.js';
 
-const isNative = () => !!window.Capacitor?.isNativePlatform?.();
-const Http = () => window.Capacitor.registerPlugin('CapacitorHttp');
+const BROWSER_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
 async function http(method, url, { headers = {}, json } = {}) {
-  if (!isNative()) throw new Error('NATIVE_ONLY');
-  const r = await Http().request({
-    url, method, responseType: 'text',
-    headers: json ? { 'Content-Type': 'application/json', ...headers } : headers,
-    data: json
-  });
-  if (r.status >= 400) throw new Error(`HTTP ${r.status}`);
-  return typeof r.data === 'string' ? r.data : JSON.stringify(r.data);
+  if (!hasNative()) throw new Error('NATIVE_ONLY');
+  const h = { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9', ...(json ? { 'Content-Type': 'application/json' } : {}), ...headers };
+  const r = await nativeHttp(method, url, h, json ? JSON.stringify(json) : '');
+  if (r.status === 0 || r.status >= 400) throw new Error(`HTTP ${r.status}`);
+  return r.text;
 }
 
 const unescapeHtml = s => { const t = document.createElement('textarea'); t.innerHTML = s; return t.value; };
@@ -123,7 +120,7 @@ async function findCover(title) {
 }
 
 export async function findBook(title, lang) {
-  if (!isNative()) throw new Error('NATIVE_ONLY');
+  if (!hasNative()) throw new Error('NATIVE_ONLY');
   const [cover, text] = await Promise.all([findCover(title), findText(title, lang)]);
   return { ...cover, ...(text || {}) };
 }

@@ -11,33 +11,49 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
   @Override
   public void onCreate(Bundle savedInstanceState) {
-    registerPlugin(LeafNfcPlugin.class);
     super.onCreate(savedInstanceState);
+    getBridge().getWebView().addJavascriptInterface(new LeafNative(this, getBridge().getWebView()), "LeafNative");
   }
 }
 `);
 
-fs.writeFileSync(`${javaDir}/LeafNfcPlugin.java`, `package com.leaf.reader;
+fs.writeFileSync(`${javaDir}/LeafNative.java`, `package com.leaf.reader;
 
 import android.app.Activity;
 import android.nfc.NfcAdapter;
 import android.nfc.Tag;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
+import android.util.Base64;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebView;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.Iterator;
+import org.json.JSONObject;
 
-@CapacitorPlugin(name = "LeafNfc")
-public class LeafNfcPlugin extends Plugin {
+public class LeafNative {
+  private final Activity activity;
+  private final WebView web;
   private NfcAdapter adapter;
 
-  @PluginMethod
-  public void start(final PluginCall call) {
-    final Activity activity = getActivity();
+  LeafNative(Activity activity, WebView web) {
+    this.activity = activity;
+    this.web = web;
+  }
+
+  private void js(final String code) {
+    web.post(new Runnable() {
+      public void run() { web.evaluateJavascript(code, null); }
+    });
+  }
+
+  @JavascriptInterface
+  public void startNfc() {
     adapter = NfcAdapter.getDefaultAdapter(activity);
-    if (adapter == null) { call.reject("This phone has no NFC"); return; }
-    if (!adapter.isEnabled()) { call.reject("NFC is turned off in Settings"); return; }
+    if (adapter == null) { js("window.__leafNfcError('This phone has no NFC')"); return; }
+    if (!adapter.isEnabled()) { js("window.__leafNfcError('NFC is turned off in Settings')"); return; }
     final int flags = NfcAdapter.FLAG_READER_NFC_A | NfcAdapter.FLAG_READER_NFC_B
         | NfcAdapter.FLAG_READER_NFC_F | NfcAdapter.FLAG_READER_NFC_V
         | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK;
@@ -46,33 +62,66 @@ public class LeafNfcPlugin extends Plugin {
         try {
           adapter.enableReaderMode(activity, new NfcAdapter.ReaderCallback() {
             public void onTagDiscovered(Tag tag) {
-              JSObject o = new JSObject();
-              o.put("id", hex(tag.getId()));
-              StringBuilder techs = new StringBuilder();
-              for (String t : tag.getTechList()) { techs.append(t.replace("android.nfc.tech.", "")).append(" "); }
-              o.put("techs", techs.toString().trim());
-              notifyListeners("tag", o);
+              js("window.__leafTag('" + hex(tag.getId()) + "')");
             }
           }, flags, null);
-          call.resolve();
+          js("window.__leafNfcReady()");
         } catch (Exception e) {
-          call.reject("NFC reader error: " + e.getMessage());
+          js("window.__leafNfcError(" + JSONObject.quote("NFC reader error: " + e.getMessage()) + ")");
         }
       }
     });
   }
 
-  @PluginMethod
-  public void stop(final PluginCall call) {
-    final Activity activity = getActivity();
+  @JavascriptInterface
+  public void stopNfc() {
     activity.runOnUiThread(new Runnable() {
       public void run() {
         try {
           if (adapter != null) { adapter.disableReaderMode(activity); }
         } catch (Exception e) { /* already stopped */ }
-        call.resolve();
       }
     });
+  }
+
+  @JavascriptInterface
+  public void http(final String id, final String method, final String url, final String headersJson, final String body) {
+    new Thread(new Runnable() {
+      public void run() {
+        try {
+          HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+          c.setRequestMethod(method);
+          c.setConnectTimeout(15000);
+          c.setReadTimeout(30000);
+          c.setInstanceFollowRedirects(true);
+          JSONObject h = new JSONObject(headersJson);
+          Iterator<String> it = h.keys();
+          while (it.hasNext()) {
+            String k = it.next();
+            c.setRequestProperty(k, h.getString(k));
+          }
+          if (body != null && body.length() > 0) {
+            c.setDoOutput(true);
+            OutputStream os = c.getOutputStream();
+            os.write(body.getBytes("UTF-8"));
+            os.close();
+          }
+          int status = c.getResponseCode();
+          InputStream in = status >= 400 ? c.getErrorStream() : c.getInputStream();
+          ByteArrayOutputStream out = new ByteArrayOutputStream();
+          if (in != null) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); }
+            in.close();
+          }
+          String b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+          js("window.__leafHttp(" + JSONObject.quote(id) + "," + status + ",'" + b64 + "')");
+        } catch (Exception e) {
+          js("window.__leafHttpErr(" + JSONObject.quote(id) + "," + JSONObject.quote(String.valueOf(e)) + ")");
+        }
+      }
+    }).start();
   }
 
   private static String hex(byte[] b) {

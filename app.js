@@ -1,4 +1,5 @@
 import { findBook } from './yt.js';
+import { hasNative, nfcStart } from './native.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -101,16 +102,8 @@ function renderShelf() {
 }
 
 /* ---------- NFC: native reader in the app (incl. ISO 15693), Web NFC in Chrome ---------- */
-const native = !!window.Capacitor?.isNativePlatform?.();
-const nfcPlugin = () => window.Capacitor.registerPlugin('LeafNfc');
-
 async function nfcListen(onId, onFail) {
-  if (native) {
-    const nfc = nfcPlugin();
-    const handle = await nfc.addListener('tag', e => { onId(e.id); });
-    try { await nfc.start(); } catch (err) { await handle.remove(); throw err; }
-    return () => { nfc.stop().catch(() => {}); handle.remove(); };
-  }
+  if (hasNative()) return nfcStart(onId);
   if (!('NDEFReader' in window)) throw new Error('NO_WEBNFC');
   const ac = new AbortController(), r = new NDEFReader();
   await r.scan({ signal: ac.signal });
