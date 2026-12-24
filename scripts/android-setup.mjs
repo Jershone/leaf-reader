@@ -263,4 +263,40 @@ if (!xml.includes('TTS_SERVICE')) {
   xml = xml.replace('</manifest>', '    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n</manifest>');
 }
 fs.writeFileSync(manifestPath, xml);
+
+/* ---------- Leaf app icon (adaptive icon: dark brown background, vine-green leaf) ---------- */
+const res = 'android/app/src/main/res';
+fs.mkdirSync(`${res}/drawable`, { recursive: true });
+fs.mkdirSync(`${res}/mipmap-anydpi-v26`, { recursive: true });
+
+fs.writeFileSync(`${res}/drawable/leaf_bg.xml`, `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#1A130F" />
+</shape>
+`);
+
+fs.writeFileSync(`${res}/drawable/leaf_fg.xml`, `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group android:pivotX="54" android:pivotY="54" android:rotation="30">
+        <path android:fillColor="#7D9C68" android:pathData="M54,24 C76,36 78,66 54,86 C30,66 32,36 54,24 Z" />
+        <path android:fillColor="#688A58" android:pathData="M54,24 C76,36 78,66 54,86 Z" />
+        <path android:strokeColor="#F1E6CC" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M54,32 L54,80" />
+        <path android:strokeColor="#F1E6CC" android:strokeWidth="2.4" android:strokeLineCap="round" android:pathData="M54,48 L64,40 M54,58 L65,50 M54,68 L63,60 M54,48 L44,40 M54,58 L43,50 M54,68 L45,60" />
+    </group>
+</vector>
+`);
+
+const adaptive = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/leaf_bg" />
+    <foreground android:drawable="@drawable/leaf_fg" />
+</adaptive-icon>
+`;
+fs.writeFileSync(`${res}/mipmap-anydpi-v26/ic_launcher.xml`, adaptive);
+fs.writeFileSync(`${res}/mipmap-anydpi-v26/ic_launcher_round.xml`, adaptive);
+
 console.log('android setup done');
