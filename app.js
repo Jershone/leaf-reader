@@ -7,13 +7,19 @@ const buzz = (ms = 8) => navigator.vibrate && navigator.vibrate(ms);
 /* the voice module can never take the app down */
 const TTS = window.TTS || { active: false, stop() {}, speak(t, l, ui) { ui.error?.('Voice is not available.'); } };
 
+/* ---------- all shared state lives here, before anything can run ---------- */
+let stopNfc = null;
+let draft = { id: '', lang: 'nl', cover: '' };
+let book = null, pages = [], idx = 0, busy = false, sx = null;
+const page = $('#page'), textEl = $('#r-text');
+
 /* ---------- toast + error catching ---------- */
 function toast(msg) {
   const t = $('#toast');
   t.textContent = msg;
   t.classList.add('show');
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove('show'), 4500);
+  toast.t = setTimeout(() => t.classList.remove('show'), 6000);
 }
 window.addEventListener('error', e => toast(`Error: ${e.message}`));
 window.addEventListener('unhandledrejection', e => toast(`Error: ${e.reason?.message || e.reason}`));
@@ -52,7 +58,6 @@ function route() {
     if (view === 'read') openBook(decodeURIComponent(arg || ''));
   } catch (err) { toast(`Error: ${err.message}`); }
 }
-window.addEventListener('hashchange', route);
 
 back.onclick = () => { buzz(); history.length > 1 ? history.back() : go('home'); };
 
@@ -97,13 +102,14 @@ function renderShelf() {
 
 /* ---------- NFC: native reader in the app (incl. ISO 15693), Web NFC in Chrome ---------- */
 const native = !!window.Capacitor?.isNativePlatform?.();
-const LeafNfc = native ? window.Capacitor.registerPlugin('LeafNfc') : null;
+const nfcPlugin = () => window.Capacitor.registerPlugin('LeafNfc');
 
 async function nfcListen(onId, onFail) {
   if (native) {
-    const handle = await LeafNfc.addListener('tag', e => { if (e.techs) console.log('tag', e.techs); onId(e.id); });
-    try { await LeafNfc.start(); } catch (err) { await handle.remove(); throw err; }
-    return () => { LeafNfc.stop().catch(() => {}); handle.remove(); };
+    const nfc = nfcPlugin();
+    const handle = await nfc.addListener('tag', e => { onId(e.id); });
+    try { await nfc.start(); } catch (err) { await handle.remove(); throw err; }
+    return () => { nfc.stop().catch(() => {}); handle.remove(); };
   }
   if (!('NDEFReader' in window)) throw new Error('NO_WEBNFC');
   const ac = new AbortController(), r = new NDEFReader();
@@ -118,7 +124,6 @@ function nfcMessage(err) {
   return `NFC could not start (${msg}). Type the number below instead.`;
 }
 
-let stopNfc = null;
 function stopScan() { if (stopNfc) { stopNfc(); stopNfc = null; } }
 
 /* Start: tap a book to open it (unknown tags go to Add) */
@@ -137,8 +142,6 @@ function handleTag(id) {
 $('#manual').onsubmit = e => { e.preventDefault(); const v = $('#manual-id').value.trim(); if (v) handleTag(v); };
 
 /* ---------- Add: scan, type the title, done ---------- */
-let draft = { id: '', lang: 'nl', cover: '' };
-
 function showAddStep(step) {
   $('#add-scan').hidden = step !== 'scan';
   $('#add-name').hidden = step !== 'name';
@@ -222,9 +225,6 @@ $('#paste-form').onsubmit = e => {
 };
 
 /* ---------- reader ---------- */
-let book = null, pages = [], idx = 0, busy = false;
-const page = $('#page'), textEl = $('#r-text');
-
 function paginate(text) {
   const words = text.split(/\s+/), out = [];
   for (let i = 0; i < words.length; i += 70) out.push(words.slice(i, i + 70).join(' '));
@@ -266,7 +266,6 @@ function snapBack() { page.classList.remove('drag'); page.classList.add('snap');
 $('#next').onclick = () => change(1, 'fade');
 
 /* drag to turn with a book-style fold */
-let sx = null;
 page.addEventListener('pointerdown', e => { sx = e.clientX; page.classList.add('drag'); page.setPointerCapture(e.pointerId); });
 page.addEventListener('pointermove', e => {
   if (sx === null) return;
@@ -298,4 +297,6 @@ $('#play').onclick = () => {
   });
 };
 
+/* ---------- start ---------- */
+window.addEventListener('hashchange', route);
 route();
