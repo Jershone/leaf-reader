@@ -2,6 +2,8 @@ import { findBook } from './yt.js';
 import { hasNative, nfcStart } from './native.js';
 import { setScene, setSceneActive, getScene } from './scenes.js';
 import { original } from './ytplayer.js';
+import { SERVICES, openService } from './library.js';
+import { searchGutenberg, loadGutenberg } from './gutenberg.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -17,6 +19,9 @@ let book = null, pages = [], idx = 0, busy = false, sx = null;
 let polishId = null, polishText = { id: '', text: '' };
 let source = localStorage.getItem('leaf.source') === 'original' ? 'original' : 'voice';
 let origOn = false, tick = 0;
+let mine = [];
+try { mine = JSON.parse(localStorage.getItem('leaf.services') || '[]'); } catch { mine = []; }
+let flang = localStorage.getItem('leaf.flang') || 'nl';
 const polishFailed = new Set();
 const page = $('#page'), textEl = $('#r-text');
 
@@ -63,7 +68,7 @@ const PROG = {
 };
 
 /* ---------- router ---------- */
-const views = { home: $('#v-home'), start: $('#v-start'), add: $('#v-add'), read: $('#v-read') };
+const views = { home: $('#v-home'), lib: $('#v-lib'), start: $('#v-start'), add: $('#v-add'), read: $('#v-read') };
 const tabbar = $('#tabbar'), back = $('#back'), sheet = $('#scene-sheet');
 const order = ['home', 'start', 'add'];
 
@@ -77,9 +82,12 @@ function stopOriginal() {
   original.stop();
 }
 
+const needsOnboarding = () => !localStorage.getItem('leaf.onboarded') && !Object.keys(DB.all()).length;
+
 function route() {
   const [name = 'home', arg] = location.hash.slice(1).split('/');
   const view = views[name] ? name : 'home';
+  if (view === 'home' && needsOnboarding()) return go('lib');
   document.body.dataset.view = view;
   Object.entries(views).forEach(([k, el]) => el.classList.toggle('show', k === view));
   const isHome = view === 'home';
@@ -96,6 +104,7 @@ function route() {
     if (view === 'start') startScan();
     if (view === 'add') startAdd(decodeURIComponent(arg || ''));
     if (view === 'read') openBook(decodeURIComponent(arg || ''));
+    if (view === 'lib') openLib();
   } catch (err) { toast(`Error: ${err.message}`); }
 }
 
@@ -114,6 +123,114 @@ $$('#tabbar button').forEach(b => b.onclick = () => {
   setTab(name);
   setTimeout(() => go(name), 320);
 });
+
+/* ---------- libraries: onboarding, your subscriptions, free book search ---------- */
+function openLib() {
+  const first = !localStorage.getItem('leaf.onboarded');
+  $('#lib-eyebrow').textContent = first ? 'Welcome' : 'Libraries';
+  $('#lib-title').textContent = first ? 'Where do you read?' : 'Your libraries';
+  $('#lib-url').value = localStorage.getItem('leaf.customUrl') || '';
+  $('#lib-status').textContent = '';
+  $('#lib-results').replaceChildren();
+  renderServices();
+  markFlang();
+}
+function renderServices() {
+  const box = $('#lib-services');
+  box.replaceChildren();
+  for (const s of SERVICES) {
+    const on = mine.includes(s.id);
+    const row = document.createElement('div');
+    row.className = 'lrow';
+    const tx = document.createElement('span');
+    tx.className = 'ltx';
+    const b = document.createElement('b');
+    b.textContent = s.name;
+    const sm = document.createElement('small');
+    sm.textContent = s.note || '';
+    tx.append(b, sm);
+    const tog = document.createElement('button');
+    tog.className = `chip${on ? ' on' : ''}`;
+    tog.textContent = on ? 'I have it' : 'Add';
+    tog.onclick = () => {
+      buzz();
+      mine = on ? mine.filter(x => x !== s.id) : [...mine, s.id];
+      localStorage.setItem('leaf.services', JSON.stringify(mine));
+      renderServices();
+    };
+    row.append(tx, tog);
+    if (on) {
+      const open = document.createElement('button');
+      open.className = 'chip';
+      open.textContent = 'Open';
+      open.onclick = () => { buzz(); openService(s, flang, toast); };
+      row.append(open);
+    }
+    box.appendChild(row);
+  }
+}
+$('#lib-url').onchange = e => localStorage.setItem('leaf.customUrl', e.target.value.trim());
+function markFlang() { $$('#lib-lang .chip').forEach(c => c.classList.toggle('on', c.dataset.flang === flang)); }
+$('#lib-lang').onclick = e => {
+  const c = e.target.closest('.chip'); if (!c) return;
+  buzz();
+  flang = c.dataset.flang;
+  localStorage.setItem('leaf.flang', flang);
+  markFlang();
+};
+$('#lib-search').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('#lib-q').value.trim();
+  if (!q) return;
+  const st = $('#lib-status'), out = $('#lib-results');
+  out.replaceChildren();
+  st.textContent = 'Searching free books\u2026';
+  try {
+    const hits = await searchGutenberg(q, flang);
+    st.textContent = hits.length ? '' : 'Nothing free found for that. Modern books are usually not free, so try the subscriptions above.';
+    for (const h of hits) {
+      const row = document.createElement('button');
+      row.className = 'hit';
+      const img = document.createElement('img');
+      img.className = 'hc';
+      img.alt = '';
+      if (h.cover) img.src = h.cover;
+      const tx = document.createElement('span');
+      tx.className = 'ht';
+      const b = document.createElement('b');
+      b.textContent = h.title;
+      const sm = document.createElement('small');
+      sm.textContent = h.authors;
+      tx.append(b, sm);
+      row.append(img, tx);
+      row.onclick = () => { buzz(); importFree(h); };
+      out.appendChild(row);
+    }
+  } catch (err) {
+    st.textContent = err.message === 'NATIVE_ONLY'
+      ? 'Searching works in the Leaf Android app only.'
+      : `Something went wrong (${err.message}).`;
+  }
+};
+async function importFree(h) {
+  const st = $('#lib-status');
+  st.textContent = `Loading ${h.title}\u2026`;
+  try {
+    const r = await loadGutenberg(h);
+    if (!r) { st.textContent = 'Could not read the text of that book.'; return; }
+    const id = `pg-${h.id}`;
+    DB.put({
+      id, title: h.title, lang: flang, cover: h.cover || '', author: h.authors, chapters: r.chapters, videoId: '',
+      report: { verdict: 'complete', words: r.words, expected: 0, parts: 1, coverage: null, minutes: 0, captionGap: false },
+      sparse: false, polished: false
+    });
+    buzz(25);
+    localStorage.setItem('leaf.onboarded', '1');
+    go('read', id);
+  } catch (err) { st.textContent = `Something went wrong (${err.message}).`; }
+}
+$('#lib-done').onclick = () => { buzz(); localStorage.setItem('leaf.onboarded', '1'); go('home'); };
+$('#home-lib').onclick = () => { buzz(); go('lib'); };
 
 /* ---------- reading background and listening source ---------- */
 const canOriginal = b => !!b && (b.chapters || []).some(c => c.vid && c.times && c.times.length);
@@ -322,7 +439,7 @@ $('#title-form').onsubmit = async e => {
   if (!title) return;
   const st = $('#find-status');
   st.classList.remove('log');
-  st.textContent = 'Searching YouTube\u2026';
+  st.textContent = 'Searching\u2026';
   $('#paste-form').hidden = true;
   setBusy(true);
   try {
