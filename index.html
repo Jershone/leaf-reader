@@ -212,16 +212,48 @@
     <button type="button" class="chip" data-source="original">Original audio</button>
   </div>
   <p class="aihint" id="source-hint"></p>
+  <div class="chips" id="video-row" style="display:none">
+    <button type="button" class="chip" id="open-video">Open original video</button>
+  </div>
 </div>
 
 <nav class="tabbar glass" id="tabbar" style="--i:0">
   <span class="hl"></span>
   <button data-go="home" class="on" aria-label="Home"><svg viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v8a1 1 0 0 1-1 1h-4v-6H9v6H5a1 1 0 0 1-1-1z"/></svg></button>
   <button data-go="start" aria-label="Start"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 7-7M8 12a4 4 0 0 1 4-4M12 12h.01M19 12a7 7 0 0 1-7 7M16 12a4 4 0 0 1-4 4"/></svg></button>
-  <button data-go="add" aria-label="Add book"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+  <button data-go="add" aria-label="Add book"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
 </nav>
 
 <script type="module" src="tts.js"></script>
 <script type="module" src="app.js"></script>
+<script type="module">
+/* background sheet: YouTube books get an Open original video button */
+const sheet = document.getElementById('scene-sheet');
+const row = document.getElementById('video-row');
+const btn = document.getElementById('open-video');
+function current() {
+  try {
+    const all = JSON.parse(localStorage.getItem('leaf.books') || '{}');
+    return all[localStorage.getItem('leaf.last')] || null;
+  } catch { return null; }
+}
+function videoUrl(bk) {
+  if (!bk) return '';
+  const vid = bk.videoId || (bk.chapters || []).map(c => c.vid).find(Boolean);
+  return vid ? `https://www.youtube.com/watch?v=${vid}` : '';
+}
+document.getElementById('scene-btn').addEventListener('click', () => {
+  setTimeout(() => { row.style.display = videoUrl(current()) ? '' : 'none'; }, 0);
+});
+btn.addEventListener('click', () => {
+  const bk = current();
+  const url = videoUrl(bk);
+  if (!url) return;
+  sheet.classList.remove('show');
+  const n = window.LeafNative;
+  if (n && n.openBrowser) n.openBrowser(url, '', (bk && bk.lang) || 'nl', false);
+  else window.open(url, '_blank');
+});
+</script>
 </body>
 </html>
