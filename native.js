@@ -24,6 +24,19 @@ export function nfcStart(onTag) {
   });
 }
 
+/* ---------- Barcode (ISBN) scanner: Google's code scanner screen, no camera permission needed ---------- */
+let barcodeCb = null;
+window.__leafBarcode = v => { if (barcodeCb) { const c = barcodeCb; barcodeCb = null; c.resolve(String(v)); } };
+window.__leafBarcodeErr = m => { if (barcodeCb) { const c = barcodeCb; barcodeCb = null; c.reject(new Error(m)); } };
+
+export function scanBarcode() {
+  return new Promise((resolve, reject) => {
+    if (!window.LeafNative || !window.LeafNative.scanBarcode) { reject(new Error('Scanning barcodes works in the Leaf Android app only.')); return; }
+    barcodeCb = { resolve, reject };
+    try { window.LeafNative.scanBarcode(); } catch (err) { barcodeCb = null; reject(err); }
+  });
+}
+
 /* ---------- HTTP (runs on the phone, no CORS) ---------- */
 const pending = new Map();
 let seq = 0;
