@@ -29,6 +29,7 @@ public class MainActivity extends BridgeActivity {
 fs.writeFileSync(`${javaDir}/LeafBrowser.java`, `package com.leaf.reader;
 
 import android.app.Activity;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
@@ -88,7 +89,7 @@ public class LeafBrowser {
     view.evaluateJavascript(js, null);
   }
 
-  void open(final String url, final String cssText, final String language, final boolean allowReadAloud) {
+  void open(final String url, final String cssText, final String language) {
     activity.runOnUiThread(new Runnable() {
       public void run() {
         shut();
@@ -107,10 +108,10 @@ public class LeafBrowser {
         s.setUseWideViewPort(true);
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
-        cm.setAcceptThirdPartyCookie(view, true);
+        cm.setAcceptThirdPartyCookies(view, true);
         view.setBackgroundColor(Color.parseColor("#1A130F"));
         view.setWebViewClient(new WebViewClient() {
-          @Override public void onPageStarted(WebView v, String u, android.graphics.Bitmap f) { inject(); }
+          @Override public void onPageStarted(WebView v, String u, Bitmap f) { inject(); }
           @Override public void onPageCommitVisible(WebView v, String u) { inject(); }
           @Override public void onPageFinished(WebView v, String u) { inject(); }
         });
@@ -125,14 +126,12 @@ public class LeafBrowser {
         bar.addView(pill("Back", new View.OnClickListener() {
           public void onClick(View v) { if (view != null && view.canGoBack()) { view.goBack(); } }
         }));
-        if (allowReadAloud) {
-          bar.addView(pill("Read aloud", new View.OnClickListener() {
-            public void onClick(View v) { read(); }
-          }));
-          bar.addView(pill("Stop", new View.OnClickListener() {
-            public void onClick(View v) { host.stopSpeak(); }
-          }));
-        }
+        bar.addView(pill("Read aloud", new View.OnClickListener() {
+          public void onClick(View v) { read(); }
+        }));
+        bar.addView(pill("Stop", new View.OnClickListener() {
+          public void onClick(View v) { host.stopSpeak(); }
+        }));
         bar.addView(pill("Close", new View.OnClickListener() {
           public void onClick(View v) { shut(); }
         }));
@@ -233,8 +232,8 @@ public class LeafNative {
 
   /* ---------- Library browser (login page and reader inside Leaf) ---------- */
   @JavascriptInterface
-  public void openBrowser(String url, String css, String lang, boolean allowReadAloud) {
-    browser.open(url, css, lang, allowReadAloud);
+  public void openBrowser(String url, String css, String lang) {
+    browser.open(url, css, lang);
   }
 
   @JavascriptInterface
