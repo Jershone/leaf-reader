@@ -88,7 +88,7 @@ public class LeafBrowser {
     view.evaluateJavascript(js, null);
   }
 
-  void open(final String url, final String cssText, final String language) {
+  void open(final String url, final String cssText, final String language, final boolean allowReadAloud) {
     activity.runOnUiThread(new Runnable() {
       public void run() {
         shut();
@@ -125,12 +125,14 @@ public class LeafBrowser {
         bar.addView(pill("Back", new View.OnClickListener() {
           public void onClick(View v) { if (view != null && view.canGoBack()) { view.goBack(); } }
         }));
-        bar.addView(pill("Read aloud", new View.OnClickListener() {
-          public void onClick(View v) { read(); }
-        }));
-        bar.addView(pill("Stop", new View.OnClickListener() {
-          public void onClick(View v) { host.stopSpeak(); }
-        }));
+        if (allowReadAloud) {
+          bar.addView(pill("Read aloud", new View.OnClickListener() {
+            public void onClick(View v) { read(); }
+          }));
+          bar.addView(pill("Stop", new View.OnClickListener() {
+            public void onClick(View v) { host.stopSpeak(); }
+          }));
+        }
         bar.addView(pill("Close", new View.OnClickListener() {
           public void onClick(View v) { shut(); }
         }));
@@ -231,8 +233,8 @@ public class LeafNative {
 
   /* ---------- Library browser (login page and reader inside Leaf) ---------- */
   @JavascriptInterface
-  public void openBrowser(String url, String css, String lang) {
-    browser.open(url, css, lang);
+  public void openBrowser(String url, String css, String lang, boolean allowReadAloud) {
+    browser.open(url, css, lang, allowReadAloud);
   }
 
   @JavascriptInterface
