@@ -89,7 +89,7 @@ public class LeafBrowser {
     view.evaluateJavascript(js, null);
   }
 
-  void open(final String url, final String cssText, final String language) {
+  void open(final String url, final String cssText, final String language, final boolean allowRead) {
     activity.runOnUiThread(new Runnable() {
       public void run() {
         shut();
@@ -126,12 +126,14 @@ public class LeafBrowser {
         bar.addView(pill("Back", new View.OnClickListener() {
           public void onClick(View v) { if (view != null && view.canGoBack()) { view.goBack(); } }
         }));
-        bar.addView(pill("Read aloud", new View.OnClickListener() {
-          public void onClick(View v) { read(); }
-        }));
-        bar.addView(pill("Stop", new View.OnClickListener() {
-          public void onClick(View v) { host.stopSpeak(); }
-        }));
+        if (allowRead) {
+          bar.addView(pill("Read aloud", new View.OnClickListener() {
+            public void onClick(View v) { read(); }
+          }));
+          bar.addView(pill("Stop", new View.OnClickListener() {
+            public void onClick(View v) { host.stopSpeak(); }
+          }));
+        }
         bar.addView(pill("Close", new View.OnClickListener() {
           public void onClick(View v) { shut(); }
         }));
@@ -193,13 +195,6 @@ import android.speech.tts.Voice;
 import android.util.Base64;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
-import com.google.android.gms.codescanner.GmsBarcodeScanner;
-import com.google.android.gms.codescanner.GmsBarcodeScannerOptions;
-import com.google.android.gms.codescanner.GmsBarcodeScanning;
-import com.google.android.gms.tasks.OnCanceledListener;
-import com.google.android.gms.tasks.OnFailureListener;
-import com.google.android.gms.tasks.OnSuccessListener;
-import com.google.mlkit.vision.barcode.common.Barcode;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -237,42 +232,15 @@ public class LeafNative {
     });
   }
 
-  /* ---------- Barcode (ISBN) scanner: Google's code scanner screen ---------- */
-  @JavascriptInterface
-  public void scanBarcode() {
-    activity.runOnUiThread(new Runnable() {
-      public void run() {
-        try {
-          GmsBarcodeScannerOptions options = new GmsBarcodeScannerOptions.Builder()
-              .setBarcodeFormats(Barcode.FORMAT_EAN_13, Barcode.FORMAT_EAN_8, Barcode.FORMAT_UPC_A, Barcode.FORMAT_QR_CODE)
-              .build();
-          GmsBarcodeScanner scanner = GmsBarcodeScanning.getClient(activity, options);
-          scanner.startScan()
-              .addOnSuccessListener(new OnSuccessListener<Barcode>() {
-                public void onSuccess(Barcode b) {
-                  String v = b.getRawValue();
-                  js("window.__leafBarcode(" + JSONObject.quote(v == null ? "" : v) + ")");
-                }
-              })
-              .addOnCanceledListener(new OnCanceledListener() {
-                public void onCanceled() { js("window.__leafBarcodeErr('cancelled')"); }
-              })
-              .addOnFailureListener(new OnFailureListener() {
-                public void onFailure(Exception e) {
-                  js("window.__leafBarcodeErr(" + JSONObject.quote("Scanner problem: " + e.getMessage()) + ")");
-                }
-              });
-        } catch (Exception e) {
-          js("window.__leafBarcodeErr(" + JSONObject.quote("Scanner problem: " + e.getMessage()) + ")");
-        }
-      }
-    });
-  }
-
   /* ---------- Library browser (login page and reader inside Leaf) ---------- */
   @JavascriptInterface
+  public void openBrowser(String url, String css, String lang, boolean allowReadAloud) {
+    browser.open(url, css, lang, allowReadAloud);
+  }
+
+  @JavascriptInterface
   public void openBrowser(String url, String css, String lang) {
-    browser.open(url, css, lang);
+    browser.open(url, css, lang, true);
   }
 
   @JavascriptInterface
@@ -485,14 +453,6 @@ if (!xml.includes('TTS_SERVICE')) {
   xml = xml.replace('</manifest>', '    <queries>\n        <intent>\n            <action android:name="android.intent.action.TTS_SERVICE" />\n        </intent>\n    </queries>\n</manifest>');
 }
 fs.writeFileSync(manifestPath, xml);
-
-/* ---------- barcode scanner library (Google code scanner, scans in a Google Play services screen) ---------- */
-const gradlePath = 'android/app/build.gradle';
-let gradle = fs.readFileSync(gradlePath, 'utf8');
-if (!gradle.includes('play-services-code-scanner')) {
-  gradle = gradle.replace(/^dependencies \{/m, "dependencies {\n    implementation 'com.google.android.gms:play-services-code-scanner:16.1.0'");
-  fs.writeFileSync(gradlePath, gradle);
-}
 
 /* ---------- Leaf app icon (adaptive icon: dark brown background, vine-green leaf) ---------- */
 const res = 'android/app/src/main/res';
