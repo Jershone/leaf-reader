@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="cover.css">
 <link rel="stylesheet" href="views.css">
+<link rel="stylesheet" href="scan.css">
 </head>
 <body data-view="home">
 <div class="ambient" aria-hidden="true"><i></i><i></i><i></i></div>
@@ -27,6 +28,7 @@
       <p class="eyebrow" id="h-date">Your library</p>
       <h1 id="h-greet">Good to see you.</h1>
       <button class="pill" id="home-lib">Libraries</button>
+      <button class="pill" id="home-done" hidden>Done</button>
     </header>
     <button class="resume glass" id="resume" hidden>
       <span class="rcv cv" id="resume-cv"></span>
@@ -50,7 +52,7 @@
       <span class="lh">Subscriptions you already have</span>
       <div id="lib-services"></div>
       <input class="lurl" id="lib-url" placeholder="Other library web address" autocomplete="off" inputmode="url">
-      <p class="aihint">Connect Online Bibliotheek to sign in on its official page. Protected books stay in the library's authorised reader; Leaf does not copy, unlock or export them.</p>
+      <p class="aihint">You log in on the library's own page. Leaf only changes how it looks, and can read the open page aloud.</p>
     </div>
     <div class="lcard glass">
       <span class="lh">Free books</span>
@@ -71,6 +73,47 @@
     <button class="pill" id="lib-done">Done</button>
   </section>
 
+  <section class="view" id="v-edit">
+    <header class="hero">
+      <p class="eyebrow">Edit book</p>
+      <h1 id="e-head">Details</h1>
+    </header>
+    <div class="lcard glass">
+      <span class="lh">Book</span>
+      <input class="lurl" id="e-title" placeholder="Title" autocomplete="off">
+      <input class="lurl" id="e-author" placeholder="Author" autocomplete="off">
+      <div class="chips" id="e-lang">
+        <button type="button" class="chip" data-elang="nl">NL</button>
+        <button type="button" class="chip" data-elang="en">EN</button>
+        <button type="button" class="chip" data-elang="de">DE</button>
+        <button type="button" class="chip" data-elang="fr">FR</button>
+        <button type="button" class="chip" data-elang="es">ES</button>
+      </div>
+    </div>
+    <div class="lcard glass">
+      <span class="lh">Barcode and NFC tag</span>
+      <div class="manual glass">
+        <input id="e-isbn" placeholder="Barcode / ISBN" autocomplete="off" inputmode="numeric">
+        <button type="button" class="scanbtn" data-fill="e-isbn" aria-label="Scan barcode"><svg viewBox="0 0 24 24"><path d="M4 6v12M7 6v12M11 6v12M14 6v12M17 6v12M20 6v12"/></svg></button>
+      </div>
+      <div class="manual glass">
+        <input id="e-tag" placeholder="NFC tag number" autocomplete="off">
+        <button type="button" class="tagbtn" id="e-nfc" aria-label="Read an NFC tag"><svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 7-7M8 12a4 4 0 0 1 4-4M12 12h.01M19 12a7 7 0 0 1-7 7M16 12a4 4 0 0 1-4 4"/></svg></button>
+      </div>
+    </div>
+    <div class="lcard glass">
+      <span class="lh">Cover</span>
+      <img class="ecover" id="e-cover" alt="Cover" hidden>
+      <div class="chips">
+        <button type="button" class="chip" id="e-cover-find">Find online</button>
+        <button type="button" class="chip" id="e-cover-scan">Scan title page</button>
+        <button type="button" class="chip" id="e-cover-clear">Remove</button>
+      </div>
+      <p class="status" id="e-status"></p>
+    </div>
+    <button class="pill" id="e-save">Save</button>
+  </section>
+
   <section class="view center" id="v-start">
     <div class="orb"><span></span><span></span><span></span>
       <svg viewBox="0 0 24 24"><path d="M5 12a7 7 0 0 1 7-7M8 12a4 4 0 0 1 4-4M12 12h.01M19 12a7 7 0 0 1-7 7M16 12a4 4 0 0 1-4 4"/></svg>
@@ -79,6 +122,7 @@
     <p class="muted" id="start-hint">Hold the back of your phone to the tag.</p>
     <form class="manual glass" id="manual">
       <input id="manual-id" placeholder="or type a tag number" autocomplete="off" inputmode="text">
+      <button type="button" class="scanbtn" data-fill="manual-id" aria-label="Scan barcode"><svg viewBox="0 0 24 24"><path d="M4 6v12M7 6v12M11 6v12M14 6v12M17 6v12M20 6v12"/></svg></button>
       <button type="submit" aria-label="Open"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
     </form>
   </section>
@@ -93,6 +137,7 @@
       <p class="muted" id="add-hint">Hold the tag against the back of your phone.</p>
       <form class="manual glass" id="manual-add">
         <input id="manual-add-id" placeholder="or type a tag number" autocomplete="off" inputmode="text">
+        <button type="button" class="scanbtn" data-fill="manual-add-id" aria-label="Scan barcode"><svg viewBox="0 0 24 24"><path d="M4 6v12M7 6v12M11 6v12M14 6v12M17 6v12M20 6v12"/></svg></button>
         <button type="submit" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
       </form>
     </div>
@@ -113,6 +158,14 @@
         <button type="button" class="chip" data-lang="es">ES</button>
       </div>
       <p class="status" id="find-status"></p>
+      <div class="scan-row">
+        <button type="button" class="chip" id="scan-pages">Photograph the pages</button>
+        <button type="button" class="chip" id="scan-title">Scan title page as cover</button>
+      </div>
+      <div id="ocr-box" hidden>
+        <button type="button" class="pill" id="ocr-save">Save as a book</button>
+        <button type="button" class="chip" id="ocr-more">Scan more pages</button>
+      </div>
       <form class="form glass paste" id="paste-form" hidden>
         <textarea id="f-text" rows="5" placeholder="Paste the text here" required></textarea>
         <button type="submit" class="ghost">Use this text</button>

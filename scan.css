@@ -1,0 +1,25 @@
+/* inline barcode button, edit mode, edit screen, photo scan box */
+.manual .scanbtn{flex:none;background:transparent;border:1px solid var(--line);color:var(--sand)}
+.manual .scanbtn svg{width:20px;height:20px;stroke:var(--sand);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.manual .tagbtn{flex:none;background:transparent;border:1px solid var(--line);color:var(--sand)}
+.manual .tagbtn svg{width:20px;height:20px;stroke:var(--sand);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+.scan-row{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+#ocr-box{display:flex;flex-direction:column;align-items:center;gap:10px}
+#ocr-box[hidden]{display:none}
+
+/* edit mode on the home screen (long-press on empty space) */
+.tile.editing{animation:wiggle .45s ease-in-out infinite alternate}
+@keyframes wiggle{from{transform:rotate(-1.2deg)}to{transform:rotate(1.2deg)}}
+.tile .tools{display:flex;gap:6px;justify-content:center;margin-top:8px}
+.tile .tools .chip{height:30px;padding:0 12px;font-size:.74rem;letter-spacing:.04em}
+.chip.del{color:#e69a82;border-color:rgba(230,154,130,.5)}
+.hero .pill[hidden]{display:none}
+
+/* edit screen */
+#v-edit .lcard{margin-bottom:14px}
+#v-edit .manual{width:100%}
+.ecover{width:110px;aspect-ratio:2/3;object-fit:cover;border-radius:8px 14px 14px 8px;display:block;margin:0 auto;
+  box-shadow:inset 3px 0 0 rgba(0,0,0,.25),0 14px 28px -8px rgba(0,0,0,.6)}
+.ecover[hidden]{display:none}
+#e-save{align-self:center;margin:6px 0 24px}

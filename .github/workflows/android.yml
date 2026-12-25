@@ -35,6 +35,9 @@ jobs:
       - name: Add the NFC plugin and permissions
         run: node scripts/android-setup.mjs
 
+      - name: Add the barcode scanner, page scanner and OCR
+        run: node scripts/android-scan.mjs
+
       - name: Sync
         run: npx cap sync android
 
