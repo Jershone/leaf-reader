@@ -19,3 +19,10 @@ Install: open the APK on the phone and allow "install unknown apps" for the brow
 - Many Dutch books have no cover on Open Library; a book-spine shape is shown instead.
 - YouTube changes its internal API often, so the caption lookup in `yt.js` may need updates.
 - Books are stored on the phone (localStorage).
+
+
+## Online Bibliotheek support
+
+Leaf can open the Online Bibliotheek sign-in and authorised reading experience inside its in-app library browser. The connector uses the provider's own website session and keeps its protected reader and borrowing controls in charge. For this provider, Leaf's generic **Read aloud** toolbar action is disabled so the app does not extract protected page text; use the audio and accessibility features offered by the provider's authorised reader.
+
+This is an in-app sign-in / reader hand-off, not a native DRM implementation. Leaf does not download, decrypt, strip DRM from, or export protected books. A future native Leaf reading experience requires an officially supported provider SDK or permissioned integration.
