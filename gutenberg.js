@@ -5,6 +5,9 @@ import { epubToChapters } from './epub.js';
 
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
+/* the free source that matched during the last automatic check (null when nothing matched) */
+export const lastFree = { v: null };
+
 async function get(url) {
   if (!hasNative()) throw new Error('NATIVE_ONLY');
   const r = await nativeHttp('GET', url, { 'User-Agent': UA }, '');
@@ -138,6 +141,7 @@ export async function loadGutenberg(hit) {
 
 /* automatic check used while adding a book */
 export async function findGutenberg(title, lang, author, log = () => {}) {
+  lastFree.v = null;
   try {
     const hits = await searchGutenberg(title, lang, log);
     log(`Free libraries: ${hits.length} public-domain matches`);
@@ -154,6 +158,7 @@ export async function findGutenberg(title, lang, author, log = () => {}) {
     const r = await loadGutenberg(best);
     if (!r || r.words < 1500) { log('Free libraries: too little text, skipping'); return null; }
     log(`Free libraries: ${r.chapters.length} chapters, ${r.words} words`);
+    lastFree.v = { src: best.src, page: best.page };
     return { chapters: r.chapters, words: r.words, title: best.title, author: best.authors, src: best.src, page: best.page };
   } catch (e) {
     log(`Free libraries failed: ${e.message}`);
