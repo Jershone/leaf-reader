@@ -1,6 +1,7 @@
-/* Free, legal book text from Project Gutenberg (public domain books only), through the Gutendex catalogue API.
-   The text already has real punctuation, paragraphs and chapter headings, so it needs no cleaning model. */
+/* Free, legal book text: Project Gutenberg (through the Gutendex catalogue) and Google Books free-ebooks
+   (public-domain EPUB files only). Gutenberg text already has real punctuation, paragraphs and chapter headings. */
 import { hasNative, nativeHttp } from './native.js';
+import { epubToChapters } from './epub.js';
 
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36';
 
@@ -9,6 +10,12 @@ async function get(url) {
   const r = await nativeHttp('GET', url, { 'User-Agent': UA }, '');
   if (r.status === 0 || r.status >= 400) throw new Error(`HTTP ${r.status}`);
   return r.text;
+}
+async function getBytes(url) {
+  if (!hasNative()) throw new Error('NATIVE_ONLY');
+  const r = await nativeHttp('GET', url, { 'User-Agent': UA }, '', true);
+  if (r.status === 0 || r.status >= 400) throw new Error(`HTTP ${r.status}`);
+  return r.bytes;
 }
 
 const norm = s => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(Boolean);
@@ -65,10 +72,12 @@ function structure(text) {
   return chapters.filter(c => c.paras.length && wc(c.paras.join(' ')) >= 15);
 }
 
+/* ---------- source 1: Project Gutenberg ---------- */
 function toHit(b) {
   const key = Object.keys(b.formats || {}).find(k => k.startsWith('text/plain'));
   return {
     id: b.id,
+    src: 'gutenberg',
     title: b.title || '',
     authors: (b.authors || []).map(a => a.name).join(' '),
     url: key ? b.formats[key] : '',
@@ -76,14 +85,51 @@ function toHit(b) {
   };
 }
 
-/* free books you can search by hand */
-export async function searchGutenberg(query, lang) {
+async function searchProjectGutenberg(query, lang) {
   const j = JSON.parse(await get(`https://gutendex.com/books?search=${encodeURIComponent(query)}&languages=${encodeURIComponent(lang)}`));
   return (j.results || []).filter(b => b.copyright === false).map(toHit).filter(h => h.url).slice(0, 20);
 }
 
+/* ---------- source 2: Google Books free-ebooks (public domain, EPUB download) ---------- */
+async function searchGoogleFree(query, lang) {
+  const url = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(query)}&filter=free-ebooks&langRestrict=${encodeURIComponent(lang)}&maxResults=20&printType=books`;
+  const j = JSON.parse(await get(url));
+  return (j.items || [])
+    .filter(it => it.accessInfo && it.accessInfo.publicDomain && it.accessInfo.epub && it.accessInfo.epub.downloadLink)
+    .map(it => {
+      const v = it.volumeInfo || {};
+      return {
+        id: it.id,
+        src: 'google',
+        title: [v.title, v.subtitle].filter(Boolean).join(': '),
+        authors: (v.authors || []).join(' '),
+        url: it.accessInfo.epub.downloadLink.replace(/^http:/, 'https:'),
+        cover: ((v.imageLinks && (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail)) || '').replace(/^http:/, 'https:')
+      };
+    });
+}
+
+/* both free sources together, Gutenberg first (its text is cleaner), duplicates removed */
+export async function searchGutenberg(query, lang, log = () => {}) {
+  const [a, b] = await Promise.allSettled([searchProjectGutenberg(query, lang), searchGoogleFree(query, lang)]);
+  if (a.status === 'rejected') log(`Gutenberg search failed: ${a.reason.message}`);
+  if (b.status === 'rejected') log(`Google Books search failed: ${b.reason.message}`);
+  if (a.status === 'rejected' && b.status === 'rejected') throw a.reason;
+  const seen = new Set();
+  const out = [];
+  for (const h of [...(a.value || []), ...(b.value || [])]) {
+    const key = `${norm(h.title).join(' ')}|${norm(h.authors)[0] || ''}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(h);
+  }
+  return out;
+}
+
 export async function loadGutenberg(hit) {
-  const chapters = structure(await get(hit.url));
+  const chapters = hit.src === 'google'
+    ? await epubToChapters(await getBytes(hit.url))
+    : structure(await get(hit.url));
   const words = chapters.reduce((n, c) => n + c.paras.reduce((m, p) => m + wc(p), 0), 0);
   return words < 500 ? null : { chapters, words };
 }
@@ -91,23 +137,24 @@ export async function loadGutenberg(hit) {
 /* automatic check used while adding a book */
 export async function findGutenberg(title, lang, author, log = () => {}) {
   try {
-    const hits = await searchGutenberg(title, lang);
-    log(`Project Gutenberg: ${hits.length} public-domain matches`);
+    const hits = await searchGutenberg(title, lang, log);
+    log(`Free libraries: ${hits.length} public-domain matches`);
     let best = null;
     for (const h of hits) {
       const a = score(title, h.title), b = score(h.title, title);
       const authorTokens = norm(h.authors);
       const authorOk = !author || norm(author).some(w => w.length > 2 && authorTokens.includes(w));
-      if (a >= 0.6 && b >= 0.5 && (authorOk || a >= 0.95) && (!best || a + b > best.s)) best = { ...h, s: a + b };
+      const need = h.src === 'google' ? 0.8 : 0.6;
+      if (a >= need && b >= 0.5 && (authorOk || a >= 0.95) && (!best || a + b > best.s)) best = { ...h, s: a + b };
     }
-    if (!best) { log('Project Gutenberg: no match'); return null; }
-    log(`Project Gutenberg: "${best.title}" (#${best.id})`);
+    if (!best) { log('Free libraries: no match'); return null; }
+    log(`Free libraries: "${best.title}" (${best.src} ${best.id})`);
     const r = await loadGutenberg(best);
-    if (!r || r.words < 1500) { log('Project Gutenberg: too little text, skipping'); return null; }
-    log(`Project Gutenberg: ${r.chapters.length} chapters, ${r.words} words`);
+    if (!r || r.words < 1500) { log('Free libraries: too little text, skipping'); return null; }
+    log(`Free libraries: ${r.chapters.length} chapters, ${r.words} words`);
     return { chapters: r.chapters, words: r.words, title: best.title, author: best.authors };
   } catch (e) {
-    log(`Project Gutenberg failed: ${e.message}`);
+    log(`Free libraries failed: ${e.message}`);
     return null;
   }
 }

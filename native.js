@@ -34,7 +34,7 @@ window.__leafHttp = (id, status, b64) => {
   pending.delete(id);
   try {
     const bytes = Uint8Array.from(atob(b64), c => c.charCodeAt(0));
-    p.resolve({ status, text: new TextDecoder().decode(bytes) });
+    p.resolve(p.asBytes ? { status, bytes } : { status, text: new TextDecoder().decode(bytes) });
   } catch (err) { p.reject(err); }
 };
 window.__leafHttpErr = (id, msg) => {
@@ -44,11 +44,12 @@ window.__leafHttpErr = (id, msg) => {
   p.reject(new Error(msg));
 };
 
-export function nativeHttp(method, url, headers = {}, body = '') {
+/* asBytes: true gives the raw bytes (for files like EPUB) instead of text */
+export function nativeHttp(method, url, headers = {}, body = '', asBytes = false) {
   return new Promise((resolve, reject) => {
     const id = String(++seq);
-    pending.set(id, { resolve, reject });
-    setTimeout(() => { if (pending.delete(id)) reject(new Error('Request timed out')); }, 45000);
+    pending.set(id, { resolve, reject, asBytes });
+    setTimeout(() => { if (pending.delete(id)) reject(new Error('Request timed out')); }, 60000);
     try { window.LeafNative.http(id, method, url, JSON.stringify(headers), body); }
     catch (err) { pending.delete(id); reject(err); }
   });
