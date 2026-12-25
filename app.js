@@ -151,7 +151,7 @@ function renderServices() {
     tx.append(b, sm);
     const tog = document.createElement('button');
     tog.className = `chip${on ? ' on' : ''}`;
-    tog.textContent = on ? 'I have it' : 'Add';
+    tog.textContent = on ? (s.id === 'obib' ? 'In Leaf' : 'I have it') : 'Add';
     tog.onclick = () => {
       buzz();
       mine = on ? mine.filter(x => x !== s.id) : [...mine, s.id];
@@ -159,11 +159,19 @@ function renderServices() {
       renderServices();
     };
     row.append(tx, tog);
-    if (on) {
+    if (on || s.id === 'obib') {
       const open = document.createElement('button');
       open.className = 'chip';
-      open.textContent = 'Open';
-      open.onclick = () => { buzz(); openService(s, flang, toast); };
+      open.textContent = s.id === 'obib' ? 'Connect' : 'Open';
+      open.onclick = () => {
+        buzz();
+        if (s.id === 'obib' && !mine.includes(s.id)) {
+          mine = [...mine, s.id];
+          localStorage.setItem('leaf.services', JSON.stringify(mine));
+          renderServices();
+        }
+        openService(s, flang, toast);
+      };
       row.append(open);
     }
     box.appendChild(row);
