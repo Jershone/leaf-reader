@@ -4,6 +4,8 @@ import { setScene, setSceneActive, getScene } from './scenes.js';
 import { original } from './ytplayer.js';
 import { SERVICES, openService } from './library.js';
 import { searchGutenberg, loadGutenberg } from './gutenberg.js';
+import { isbnLookup, findCover, isIsbn, cleanIsbn } from './books.js';
+import { ocrToChapters } from './ocr.js';
 
 const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -14,7 +16,7 @@ const TTS = window.TTS || { active: false, stop() {}, speak(t, l, ui) { ui.error
 
 /* ---------- all shared state lives here, before anything can run ---------- */
 let stopNfc = null;
-let draft = { id: '', lang: 'nl', cover: '' };
+let draft = { id: '', lang: 'nl', cover: '', ocr: '', isbn: '', author: '' };
 let book = null, pages = [], idx = 0, busy = false, sx = null;
 let polishId = null, polishText = { id: '', text: '' };
 let source = localStorage.getItem('leaf.source') === 'original' ? 'original' : 'voice';
@@ -22,6 +24,9 @@ let origOn = false, tick = 0;
 let mine = [];
 try { mine = JSON.parse(localStorage.getItem('leaf.services') || '[]'); } catch { mine = []; }
 let flang = localStorage.getItem('leaf.flang') || 'nl';
+let editMode = false;
+let ed = null;
+let scanTarget = null, coverFor = null, covering = false;
 const polishFailed = new Set();
 const page = $('#page'), textEl = $('#r-text');
 
@@ -55,7 +60,12 @@ window.addEventListener('unhandledrejection', e => toast(`Error: ${e.reason?.mes
 const DB = {
   all() { try { return JSON.parse(localStorage.getItem('leaf.books') || '{}'); } catch { return {}; } },
   get(id) { return this.all()[id]; },
-  put(bk) { const b = this.all(); b[bk.id] = bk; localStorage.setItem('leaf.books', JSON.stringify(b)); }
+  put(bk) { const b = this.all(); b[bk.id] = bk; localStorage.setItem('leaf.books', JSON.stringify(b)); },
+  del(id) {
+    const b = this.all(); delete b[id]; localStorage.setItem('leaf.books', JSON.stringify(b));
+    const p = PROG.all(); delete p[id]; localStorage.setItem('leaf.progress', JSON.stringify(p));
+    if (localStorage.getItem('leaf.last') === id) localStorage.removeItem('leaf.last');
+  }
 };
 const PROG = {
   all() { try { return JSON.parse(localStorage.getItem('leaf.progress') || '{}'); } catch { return {}; } },
@@ -68,7 +78,7 @@ const PROG = {
 };
 
 /* ---------- router ---------- */
-const views = { home: $('#v-home'), lib: $('#v-lib'), start: $('#v-start'), add: $('#v-add'), read: $('#v-read') };
+const views = { home: $('#v-home'), lib: $('#v-lib'), edit: $('#v-edit'), start: $('#v-start'), add: $('#v-add'), read: $('#v-read') };
 const tabbar = $('#tabbar'), back = $('#back'), sheet = $('#scene-sheet');
 const order = ['home', 'start', 'add'];
 
@@ -96,6 +106,7 @@ function route() {
   $('#progress').style.width = '0';
   sheet.classList.remove('show');
   try {
+    if (!isHome && editMode) setEditMode(false);
     setSceneActive(view === 'read');
     stopOriginal();
     TTS.stop(); setPlay(false);
@@ -105,6 +116,7 @@ function route() {
     if (view === 'add') startAdd(decodeURIComponent(arg || ''));
     if (view === 'read') openBook(decodeURIComponent(arg || ''));
     if (view === 'lib') openLib();
+    if (view === 'edit') openEdit(decodeURIComponent(arg || ''));
   } catch (err) { toast(`Error: ${err.message}`); }
 }
 
@@ -123,6 +135,68 @@ $$('#tabbar button').forEach(b => b.onclick = () => {
   setTab(name);
   setTimeout(() => go(name), 320);
 });
+
+/* ---------- camera scanners: barcode into a text field, cover from the title page ---------- */
+function scanCode(inputId) {
+  const n = window.LeafNative;
+  if (!n || !n.scanBarcode) { toast('Barcode scanning works in the Leaf Android app only.'); return; }
+  scanTarget = inputId;
+  n.scanBarcode();
+}
+$$('.scanbtn').forEach(b => b.onclick = () => { buzz(); scanCode(b.dataset.fill); });
+window.__leafScanCode = code => {
+  const el = scanTarget && document.getElementById(scanTarget);
+  if (el) { el.value = code; el.dispatchEvent(new Event('input', { bubbles: true })); }
+  buzz(20);
+  scanTarget = null;
+};
+window.__leafScanErr = msg => {
+  if (msg && msg !== 'cancelled') toast(`Scan failed: ${msg}`);
+  const st = $('#find-status');
+  if (st && st.textContent.startsWith('Opening the camera')) st.textContent = '';
+};
+function scanCover(target) {
+  const n = window.LeafNative;
+  if (!n || !n.scanPages) { toast('Page scanning works in the Leaf Android app only.'); return; }
+  coverFor = target;
+  n.scanPages('cover', 1);
+}
+window.__leafScanCover = url => {
+  const target = coverFor;
+  coverFor = null;
+  if (target === 'draft') {
+    draft.cover = url;
+    const prev = $('#cover-prev');
+    prev.src = url; prev.hidden = false;
+    $('#find-status').textContent = 'The title page is now the cover.';
+  } else if (target === 'edit' && ed) {
+    ed.cover = url;
+    showEditCover();
+    $('#e-status').textContent = 'The title page is now the cover.';
+  } else if (target === 'front' && book) {
+    const f = DB.get(book.id);
+    if (f) { f.cover = url; f.coverTried = true; DB.put(f); book = f; if (idx === 0) draw(); }
+  }
+};
+
+/* ---------- covers are fetched automatically when a book has none ---------- */
+async function fillCovers() {
+  if (covering) return;
+  covering = true;
+  try {
+    for (const bk of Object.values(DB.all())) {
+      if (bk.cover || bk.coverTried) continue;
+      let url = '';
+      try { url = await findCover(bk.title, bk.author, bk.isbn); } catch { continue; }
+      const f = DB.get(bk.id);
+      if (!f) continue;
+      f.coverTried = true;
+      if (url) f.cover = url;
+      DB.put(f);
+      if (url && document.body.dataset.view === 'home') renderShelf();
+    }
+  } finally { covering = false; }
+}
 
 /* ---------- libraries: onboarding, your subscriptions, free book search ---------- */
 function openLib() {
@@ -151,7 +225,7 @@ function renderServices() {
     tx.append(b, sm);
     const tog = document.createElement('button');
     tog.className = `chip${on ? ' on' : ''}`;
-    tog.textContent = on ? (s.id === 'obib' ? 'In Leaf' : 'I have it') : 'Add';
+    tog.textContent = on ? 'I have it' : 'Add';
     tog.onclick = () => {
       buzz();
       mine = on ? mine.filter(x => x !== s.id) : [...mine, s.id];
@@ -159,19 +233,11 @@ function renderServices() {
       renderServices();
     };
     row.append(tx, tog);
-    if (on || s.id === 'obib') {
+    if (on) {
       const open = document.createElement('button');
       open.className = 'chip';
-      open.textContent = s.id === 'obib' ? 'Connect' : 'Open';
-      open.onclick = () => {
-        buzz();
-        if (s.id === 'obib' && !mine.includes(s.id)) {
-          mine = [...mine, s.id];
-          localStorage.setItem('leaf.services', JSON.stringify(mine));
-          renderServices();
-        }
-        openService(s, flang, toast);
-      };
+      open.textContent = 'Open';
+      open.onclick = () => { buzz(); openService(s, flang, toast); };
       row.append(open);
     }
     box.appendChild(row);
@@ -304,7 +370,7 @@ function renderResume() {
   const id = localStorage.getItem('leaf.last');
   const bk = id && DB.get(id);
   const r = $('#resume');
-  if (!bk) { r.hidden = true; return; }
+  if (!bk || editMode) { r.hidden = true; return; }
   r.hidden = false;
   applyCover($('#resume-cv'), bk);
   $('#resume-title').textContent = bk.title;
@@ -314,10 +380,28 @@ function renderResume() {
   r.onclick = () => { buzz(); go('read', id); };
 }
 
+function toolChip(label, cls, fn) {
+  const b = document.createElement('button');
+  b.className = `chip ${cls}`.trim();
+  b.textContent = label;
+  b.onclick = e => { e.stopPropagation(); buzz(); fn(b); };
+  return b;
+}
+
+function setEditMode(on) {
+  editMode = on;
+  document.body.classList.toggle('editing', on);
+  $('#home-done').hidden = !on;
+  $('#home-lib').hidden = on;
+  if (document.body.dataset.view === 'home') renderShelf();
+}
+$('#home-done').onclick = () => { buzz(); setEditMode(false); };
+
 function renderShelf() {
   $('#h-date').textContent = new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
   $('#h-greet').textContent = greeting();
   const books = Object.values(DB.all());
+  if (!books.length && editMode) { editMode = false; document.body.classList.remove('editing'); $('#home-done').hidden = true; $('#home-lib').hidden = false; }
   renderResume();
   const shelf = $('#shelf');
   shelf.replaceChildren();
@@ -329,8 +413,8 @@ function renderShelf() {
   }
   shelf.className = 'shelf grid';
   books.forEach((bk, i) => {
-    const el = document.createElement('button');
-    el.className = 'tile';
+    const el = document.createElement(editMode ? 'div' : 'button');
+    el.className = `tile${editMode ? ' editing' : ''}`;
     el.style.setProperty('--d', `${i * 70}ms`);
     const cv = document.createElement('span');
     cv.className = 'cv';
@@ -341,16 +425,122 @@ function renderShelf() {
     const pr = PROG.get(bk.id);
     s.textContent = pr && pr.idx > 0 ? `${percent(pr)}% read` : (bk.author || bk.lang.toUpperCase());
     el.append(cv, b, s);
-    el.onclick = () => { buzz(); go('read', bk.id); };
+    if (editMode) {
+      const tools = document.createElement('span');
+      tools.className = 'tools';
+      let armed = 0;
+      const del = toolChip('Delete', 'del', btn => {
+        if (!armed) {
+          btn.textContent = 'Sure?';
+          armed = setTimeout(() => { armed = 0; btn.textContent = 'Delete'; }, 3000);
+          return;
+        }
+        clearTimeout(armed);
+        DB.del(bk.id);
+        renderShelf();
+      });
+      tools.append(toolChip('Edit', '', () => go('edit', bk.id)), del);
+      el.append(tools);
+    } else {
+      el.onclick = () => { buzz(); go('read', bk.id); };
+    }
     shelf.appendChild(el);
   });
-  const add = document.createElement('button');
-  add.className = 'tile add';
-  add.style.setProperty('--d', `${books.length * 70}ms`);
-  add.innerHTML = '<span class="cv"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>Add a book</b>';
-  add.onclick = () => { buzz(); go('add'); };
-  shelf.appendChild(add);
+  if (!editMode) {
+    const add = document.createElement('button');
+    add.className = 'tile add';
+    add.style.setProperty('--d', `${books.length * 70}ms`);
+    add.innerHTML = '<span class="cv"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>Add a book</b>';
+    add.onclick = () => { buzz(); go('add'); };
+    shelf.appendChild(add);
+  }
+  fillCovers();
 }
+
+/* long-press on an empty spot of the home screen turns edit mode on or off */
+let lpTimer = 0, lpX = 0, lpY = 0;
+document.addEventListener('pointerdown', e => {
+  if (document.body.dataset.view !== 'home') return;
+  if (e.target.closest('.tile, .resume, button, input, .tabbar, .toast')) return;
+  lpX = e.clientX; lpY = e.clientY;
+  clearTimeout(lpTimer);
+  lpTimer = setTimeout(() => { lpTimer = 0; buzz(30); setEditMode(!editMode); }, 600);
+});
+document.addEventListener('pointermove', e => {
+  if (lpTimer && Math.hypot(e.clientX - lpX, e.clientY - lpY) > 12) { clearTimeout(lpTimer); lpTimer = 0; }
+});
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => { clearTimeout(lpTimer); lpTimer = 0; }));
+
+/* ---------- edit screen: details, barcode, NFC tag, cover ---------- */
+function showEditCover() {
+  const img = $('#e-cover');
+  if (ed && ed.cover) { img.src = ed.cover; img.hidden = false; } else img.hidden = true;
+}
+function markElang() { $$('#e-lang .chip').forEach(c => c.classList.toggle('on', ed && c.dataset.elang === ed.lang)); }
+function openEdit(id) {
+  const bk = DB.get(id);
+  if (!bk) return go('home');
+  ed = { id, cover: bk.cover || '', lang: bk.lang || 'nl' };
+  $('#e-head').textContent = bk.title;
+  $('#e-title').value = bk.title;
+  $('#e-author').value = bk.author || '';
+  $('#e-isbn').value = bk.isbn || '';
+  $('#e-tag').value = bk.id;
+  $('#e-status').textContent = '';
+  showEditCover();
+  markElang();
+}
+$('#e-lang').onclick = e => {
+  const c = e.target.closest('.chip'); if (!c || !ed) return;
+  buzz(); ed.lang = c.dataset.elang; markElang();
+};
+$('#e-nfc').onclick = async () => {
+  buzz();
+  const st = $('#e-status');
+  stopScan();
+  st.textContent = 'Hold the tag to the back of your phone\u2026';
+  try {
+    stopNfc = await nfcListen(id => {
+      $('#e-tag').value = id;
+      buzz(20);
+      stopScan();
+      st.textContent = 'Tag read.';
+    }, () => { st.textContent = 'Could not read that tag. Try again.'; });
+  } catch (err) { st.textContent = nfcMessage(err); }
+};
+$('#e-cover-find').onclick = async () => {
+  if (!ed) return;
+  buzz();
+  const st = $('#e-status');
+  st.textContent = 'Looking for the cover\u2026';
+  try {
+    const url = await findCover($('#e-title').value.trim(), $('#e-author').value.trim(), $('#e-isbn').value.trim());
+    if (url) { ed.cover = url; showEditCover(); st.textContent = 'Found a cover.'; }
+    else st.textContent = 'No cover found online. Scan the title page instead.';
+  } catch (err) { st.textContent = `Could not look it up (${err.message}).`; }
+};
+$('#e-cover-scan').onclick = () => { buzz(); scanCover('edit'); };
+$('#e-cover-clear').onclick = () => { buzz(); if (ed) { ed.cover = ''; showEditCover(); } };
+$('#e-save').onclick = () => {
+  if (!ed) return;
+  const bk = DB.get(ed.id);
+  if (!bk) return go('home');
+  const st = $('#e-status');
+  const newId = $('#e-tag').value.trim() || bk.id;
+  if (newId !== bk.id && DB.get(newId)) { st.textContent = 'That tag number already belongs to another book.'; return; }
+  const title = $('#e-title').value.trim() || bk.title;
+  const upd = { ...bk, id: newId, title, author: $('#e-author').value.trim(), isbn: cleanIsbn($('#e-isbn').value) || $('#e-isbn').value.trim(), lang: ed.lang, cover: ed.cover, coverTried: true };
+  if (newId !== bk.id) {
+    const pr = PROG.get(bk.id);
+    const wasLast = localStorage.getItem('leaf.last') === bk.id;
+    DB.del(bk.id);
+    if (pr) { const all = PROG.all(); all[newId] = pr; localStorage.setItem('leaf.progress', JSON.stringify(all)); }
+    if (wasLast) localStorage.setItem('leaf.last', newId);
+  }
+  DB.put(upd);
+  buzz(25);
+  go('home');
+};
 
 /* ---------- NFC: native reader in the app (incl. ISO 15693), Web NFC in Chrome ---------- */
 async function nfcListen(onId, onFail) {
@@ -391,11 +581,11 @@ function showAddStep(step) {
   $('#add-name').hidden = step !== 'name';
 }
 function resetAdd() {
-  draft = { id: '', lang: 'nl', cover: '' };
+  draft = { id: '', lang: 'nl', cover: '', ocr: '', isbn: '', author: '' };
   $('#f-title').value = ''; $('#f-text').value = '';
   $('#find-status').textContent = '';
   $('#find-status').classList.remove('log');
-  $('#cover-prev').hidden = true; $('#paste-form').hidden = true;
+  $('#cover-prev').hidden = true; $('#paste-form').hidden = true; $('#ocr-box').hidden = true;
   $('#add-hint').textContent = 'Hold the tag against the back of your phone.';
   $$('#chips .chip').forEach(c => c.classList.toggle('on', c.dataset.lang === 'nl'));
   setBusy(false);
@@ -417,8 +607,19 @@ function nameStep(id) {
   if (DB.get(id)) { buzz(20); return go('read', id); }
   stopScan(); buzz(20);
   draft.id = id;
-  $('#add-id').textContent = `Step 2 of 2 \u00b7 Tag ${id}`;
+  draft.isbn = isIsbn(id) ? cleanIsbn(id) : '';
+  $('#add-id').textContent = `Step 2 of 2 \u00b7 ${draft.isbn ? 'Barcode' : 'Tag'} ${id}`;
   showAddStep('name');
+  if (draft.isbn) {
+    $('#find-status').textContent = 'Looking up the barcode\u2026';
+    isbnLookup(draft.isbn).then(r => {
+      if (!r || draft.id !== id) { $('#find-status').textContent = ''; return; }
+      if (!$('#f-title').value) $('#f-title').value = r.title;
+      draft.author = r.author || '';
+      if (r.cover) { draft.cover = r.cover; const prev = $('#cover-prev'); prev.src = r.cover; prev.hidden = false; }
+      $('#find-status').textContent = r.title ? 'Found the book from its barcode. Check the title and continue.' : '';
+    }).catch(() => { $('#find-status').textContent = ''; });
+  }
   setTimeout(() => $('#f-title').focus(), 250);
 }
 $('#manual-add').onsubmit = e => { e.preventDefault(); const v = $('#manual-add-id').value.trim(); if (v) nameStep(v); };
@@ -432,7 +633,7 @@ $('#chips').onclick = e => {
 function saveAndOpen(title, data, delay = 900) {
   DB.put({
     id: draft.id, title, lang: draft.lang, cover: data.cover || draft.cover || '',
-    author: data.author || '', chapters: data.chapters, videoId: data.videoId || '',
+    author: data.author || draft.author || '', isbn: draft.isbn || '', chapters: data.chapters, videoId: data.videoId || '',
     report: data.report || null, sparse: !!data.sparse, polished: false
   });
   buzz(25);
@@ -452,9 +653,9 @@ $('#title-form').onsubmit = async e => {
   setBusy(true);
   try {
     const j = await findBook(title, draft.lang, m => { st.textContent = m; });
-    draft.cover = j.cover || '';
+    if (j.cover) draft.cover = j.cover;
     const prev = $('#cover-prev');
-    if (j.cover) { prev.src = j.cover; prev.hidden = false; } else prev.hidden = true;
+    if (draft.cover) { prev.src = draft.cover; prev.hidden = false; } else prev.hidden = true;
     if (j.chapters) {
       const r = j.report;
       const weak = r && (r.verdict === 'sample' || r.verdict === 'partial');
@@ -468,7 +669,7 @@ $('#title-form').onsubmit = async e => {
       return;
     }
     st.classList.add('log');
-    st.textContent = `No usable text found. You can paste the text below.\n\n${tail(j.log)}`;
+    st.textContent = `No usable text found. Photograph the pages, or paste the text below.\n\n${tail(j.log)}`;
     $('#paste-form').hidden = false;
   } catch (err) {
     st.textContent = err.message === 'NATIVE_ONLY'
@@ -484,6 +685,35 @@ $('#paste-form').onsubmit = e => {
   if (!text) return;
   const paras = text.split(/\n{2,}/).map(p => p.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
   saveAndOpen($('#f-title').value.trim(), { chapters: [{ title: '', paras }], cover: draft.cover });
+};
+
+/* photograph the pages of a book that is nowhere online: crop, OCR, clean up, save as a Leaf book */
+$('#scan-pages').onclick = () => {
+  buzz();
+  const n = window.LeafNative;
+  if (!n || !n.scanPages) { toast('Photo scanning works in the Leaf Android app only.'); return; }
+  const st = $('#find-status');
+  st.classList.remove('log');
+  st.textContent = 'Opening the camera\u2026';
+  n.scanPages('ocr', 50);
+};
+$('#scan-title').onclick = () => { buzz(); scanCover('draft'); };
+$('#ocr-more').onclick = () => $('#scan-pages').click();
+window.__leafScanProg = (i, n) => { $('#find-status').textContent = `Reading page ${i} of ${n}\u2026`; };
+window.__leafScanText = txt => {
+  draft.ocr += txt;
+  const count = (draft.ocr.match(/@@PAGE@@/g) || []).length;
+  $('#find-status').textContent = `${count} page${count === 1 ? '' : 's'} read. Scan more pages or save the book.`;
+  $('#ocr-box').hidden = false;
+  setBusy(false);
+};
+$('#ocr-save').onclick = () => {
+  buzz();
+  const title = $('#f-title').value.trim();
+  if (!title) { toast('Type the title first.'); $('#f-title').focus(); return; }
+  const chapters = ocrToChapters(draft.ocr || '');
+  if (!chapters.length) { $('#find-status').textContent = 'Could not read enough text. Try again with better light and flat pages.'; return; }
+  saveAndOpen(title, { chapters, cover: draft.cover, report: null });
 };
 
 /* ---------- background text polish (on-device formatting model) ---------- */
@@ -654,6 +884,12 @@ function openBook(id) {
   $('#r-note').textContent = polishText.id === id ? polishText.text : '';
   markSource();
   maybePolish();
+  if (!book.cover && !book.coverTried) {
+    fillCovers().then(() => {
+      const f = DB.get(id);
+      if (f && f.cover && book && book.id === id && !book.cover) { book = f; if (idx === 0) draw(); }
+    });
+  }
 }
 function counter() {
   const p = pages[idx];
@@ -724,6 +960,13 @@ function draw() {
         g.textContent = 'The captions skip some of the audio.';
         f.append(g);
       }
+    }
+    if (!book.cover && hasNative()) {
+      const cb = document.createElement('button');
+      cb.className = 'aibtn';
+      cb.textContent = 'Scan the title page as cover';
+      cb.onclick = () => { buzz(); scanCover('front'); };
+      f.append(cb);
     }
     f.append(aiControls());
     textEl.append(f);
