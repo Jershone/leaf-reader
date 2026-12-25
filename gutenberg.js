@@ -78,6 +78,7 @@ function toHit(b) {
   return {
     id: b.id,
     src: 'gutenberg',
+    page: `https://www.gutenberg.org/ebooks/${b.id}`,
     title: b.title || '',
     authors: (b.authors || []).map(a => a.name).join(' '),
     url: key ? b.formats[key] : '',
@@ -101,6 +102,7 @@ async function searchGoogleFree(query, lang) {
       return {
         id: it.id,
         src: 'google',
+        page: `https://books.google.com/books?id=${it.id}`,
         title: [v.title, v.subtitle].filter(Boolean).join(': '),
         authors: (v.authors || []).join(' '),
         url: it.accessInfo.epub.downloadLink.replace(/^http:/, 'https:'),
@@ -152,7 +154,7 @@ export async function findGutenberg(title, lang, author, log = () => {}) {
     const r = await loadGutenberg(best);
     if (!r || r.words < 1500) { log('Free libraries: too little text, skipping'); return null; }
     log(`Free libraries: ${r.chapters.length} chapters, ${r.words} words`);
-    return { chapters: r.chapters, words: r.words, title: best.title, author: best.authors };
+    return { chapters: r.chapters, words: r.words, title: best.title, author: best.authors, src: best.src, page: best.page };
   } catch (e) {
     log(`Free libraries failed: ${e.message}`);
     return null;

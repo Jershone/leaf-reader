@@ -1,4 +1,4 @@
-/* inline barcode button, edit mode, edit screen, photo scan box */
+/* inline barcode button, edit mode, edit screen, photo scan box, book sources */
 .manual .scanbtn{flex:none;background:transparent;border:1px solid var(--line);color:var(--sand)}
 .manual .scanbtn svg{width:20px;height:20px;stroke:var(--sand);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 .manual .tagbtn{flex:none;background:transparent;border:1px solid var(--line);color:var(--sand)}
@@ -23,3 +23,9 @@
   box-shadow:inset 3px 0 0 rgba(0,0,0,.25),0 14px 28px -8px rgba(0,0,0,.6)}
 .ecover[hidden]{display:none}
 #e-save{align-self:center;margin:6px 0 24px}
+
+/* where a book comes from */
+.tile .srcl{display:block;margin-top:2px;opacity:.65;font-size:.66rem;letter-spacing:.08em;text-transform:uppercase}
+.srcbox{display:flex;flex-direction:column;align-items:center;gap:6px;margin-top:4px;font-size:.78rem;color:var(--sand-dim);text-align:center}
+.srcbox .srcname{color:var(--sand)}
+.srcbox .chip{height:30px;padding:0 14px;font-size:.74rem;letter-spacing:.04em}
