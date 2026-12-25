@@ -3,7 +3,7 @@ import { hasNative, nfcStart } from './native.js';
 import { setScene, setSceneActive, getScene } from './scenes.js';
 import { original } from './ytplayer.js';
 import { SERVICES, openService } from './library.js';
-import { searchGutenberg, loadGutenberg } from './gutenberg.js';
+import { searchGutenberg, loadGutenberg, lastFree } from './gutenberg.js';
 import { isbnLookup, findCover, isIsbn, cleanIsbn } from './books.js';
 import { ocrToChapters } from './ocr.js';
 
@@ -76,6 +76,26 @@ const PROG = {
     localStorage.setItem('leaf.last', id);
   }
 };
+
+/* ---------- where each book comes from ---------- */
+const SRC_SHORT = { gutenberg: 'Gutenberg', google: 'Google Books', youtube: 'YouTube', photos: 'Photos', pasted: 'Pasted', free: 'Free library' };
+function originOf(bk) {
+  if (bk.origin) return bk.origin;
+  if (bk.videoId) return { kind: 'youtube', label: 'YouTube captions', url: `https://www.youtube.com/watch?v=${bk.videoId}` };
+  if (String(bk.id).startsWith('pg-')) return { kind: 'free', label: 'Free public-domain library' };
+  return { kind: 'unknown', label: 'Not recorded', detail: 'Added before sources were tracked' };
+}
+function originFromFind(j) {
+  if (j.videoId) return { kind: 'youtube', label: 'YouTube captions', detail: j.videoTitle || '', url: `https://www.youtube.com/watch?v=${j.videoId}` };
+  if (lastFree.v) {
+    return {
+      kind: lastFree.v.src,
+      label: lastFree.v.src === 'google' ? 'Google Books (public domain)' : 'Project Gutenberg (public domain)',
+      url: lastFree.v.page
+    };
+  }
+  return null;
+}
 
 /* ---------- router ---------- */
 const views = { home: $('#v-home'), lib: $('#v-lib'), edit: $('#v-edit'), start: $('#v-start'), add: $('#v-add'), read: $('#v-read') };
@@ -274,7 +294,7 @@ $('#lib-search').onsubmit = async e => {
       const b = document.createElement('b');
       b.textContent = h.title;
       const sm = document.createElement('small');
-      sm.textContent = h.authors;
+      sm.textContent = `${h.authors} \u00b7 ${SRC_SHORT[h.src] || 'Free'}`;
       tx.append(b, sm);
       row.append(img, tx);
       row.onclick = () => { buzz(); importFree(h); };
@@ -296,6 +316,11 @@ async function importFree(h) {
     DB.put({
       id, title: h.title, lang: flang, cover: h.cover || '', author: h.authors, chapters: r.chapters, videoId: '',
       report: { verdict: 'complete', words: r.words, expected: 0, parts: 1, coverage: null, minutes: 0, captionGap: false },
+      origin: {
+        kind: h.src || 'free',
+        label: h.src === 'google' ? 'Google Books (public domain)' : 'Project Gutenberg (public domain)',
+        url: h.page || ''
+      },
       sparse: false, polished: false
     });
     buzz(25);
@@ -425,6 +450,13 @@ function renderShelf() {
     const pr = PROG.get(bk.id);
     s.textContent = pr && pr.idx > 0 ? `${percent(pr)}% read` : (bk.author || bk.lang.toUpperCase());
     el.append(cv, b, s);
+    const shortSrc = SRC_SHORT[originOf(bk).kind];
+    if (shortSrc) {
+      const sl = document.createElement('span');
+      sl.className = 'srcl';
+      sl.textContent = shortSrc;
+      el.append(sl);
+    }
     if (editMode) {
       const tools = document.createElement('span');
       tools.className = 'tools';
@@ -486,7 +518,7 @@ function openEdit(id) {
   $('#e-author').value = bk.author || '';
   $('#e-isbn').value = bk.isbn || '';
   $('#e-tag').value = bk.id;
-  $('#e-status').textContent = '';
+  $('#e-status').textContent = `Source: ${originOf(bk).label}`;
   showEditCover();
   markElang();
 }
@@ -634,6 +666,7 @@ function saveAndOpen(title, data, delay = 900) {
   DB.put({
     id: draft.id, title, lang: draft.lang, cover: data.cover || draft.cover || '',
     author: data.author || draft.author || '', isbn: draft.isbn || '', chapters: data.chapters, videoId: data.videoId || '',
+    origin: data.origin || null,
     report: data.report || null, sparse: !!data.sparse, polished: false
   });
   buzz(25);
@@ -665,7 +698,7 @@ $('#title-form').onsubmit = async e => {
       } else {
         st.textContent = `Found: ${j.videoTitle}`;
       }
-      saveAndOpen(title, j, weak ? 6000 : 900);
+      saveAndOpen(title, { ...j, origin: originFromFind(j) }, weak ? 6000 : 900);
       return;
     }
     st.classList.add('log');
@@ -684,7 +717,10 @@ $('#paste-form').onsubmit = e => {
   const text = $('#f-text').value.trim();
   if (!text) return;
   const paras = text.split(/\n{2,}/).map(p => p.replace(/[ \t]+/g, ' ').trim()).filter(Boolean);
-  saveAndOpen($('#f-title').value.trim(), { chapters: [{ title: '', paras }], cover: draft.cover });
+  saveAndOpen($('#f-title').value.trim(), {
+    chapters: [{ title: '', paras }], cover: draft.cover,
+    origin: { kind: 'pasted', label: 'Text pasted by you' }
+  });
 };
 
 /* photograph the pages of a book that is nowhere online: crop, OCR, clean up, save as a Leaf book */
@@ -713,7 +749,11 @@ $('#ocr-save').onclick = () => {
   if (!title) { toast('Type the title first.'); $('#f-title').focus(); return; }
   const chapters = ocrToChapters(draft.ocr || '');
   if (!chapters.length) { $('#find-status').textContent = 'Could not read enough text. Try again with better light and flat pages.'; return; }
-  saveAndOpen(title, { chapters, cover: draft.cover, report: null });
+  const count = (draft.ocr.match(/@@PAGE@@/g) || []).length;
+  saveAndOpen(title, {
+    chapters, cover: draft.cover, report: null,
+    origin: { kind: 'photos', label: 'Photographed pages (OCR)', detail: `${count} page${count === 1 ? '' : 's'} scanned on this phone` }
+  });
 };
 
 /* ---------- background text polish (on-device formatting model) ---------- */
@@ -932,6 +972,25 @@ function aiControls() {
   return wrap;
 }
 
+function sourceBox() {
+  const o = originOf(book);
+  const box = document.createElement('div');
+  box.className = 'srcbox';
+  const name = document.createElement('span');
+  name.textContent = `Source: ${o.label}`;
+  name.className = 'srcname';
+  box.append(name);
+  if (o.detail) { const d = document.createElement('span'); d.textContent = o.detail; box.append(d); }
+  if (o.url && hasNative() && window.LeafNative.openBrowser) {
+    const ob = document.createElement('button');
+    ob.className = 'chip';
+    ob.textContent = 'Open source page';
+    ob.onclick = () => { buzz(); window.LeafNative.openBrowser(o.url, '', book.lang || 'nl', false); };
+    box.append(ob);
+  }
+  return box;
+}
+
 function draw() {
   const p = pages[idx];
   textEl.replaceChildren();
@@ -961,6 +1020,7 @@ function draw() {
         f.append(g);
       }
     }
+    f.append(sourceBox());
     if (!book.cover && hasNative()) {
       const cb = document.createElement('button');
       cb.className = 'aibtn';
